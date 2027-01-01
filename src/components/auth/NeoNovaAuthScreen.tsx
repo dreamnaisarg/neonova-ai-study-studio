@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Eye, EyeOff, Loader2, X, ArrowLeft, Sparkles, ShieldCheck, Lock } from 'lucide-react';
 import NeoNovaLogo from '../common/NeoNovaLogo';
+import LoginBuddy, { BuddyMood } from './LoginBuddy';
 import {
   saveActiveSubscriptionPlan,
   clearSubscription,
@@ -81,6 +82,24 @@ export default function NeoNovaAuthScreen({
   const [loadingText, setLoadingText] = useState('Please wait...');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+
+  // Drives the study owl
+  const [focusedField, setFocusedField] = useState('');
+  const passwordShown =
+    (focusedField === 'login-password' && showLoginPassword) ||
+    (focusedField === 'reg-password' && showRegPassword) ||
+    (focusedField === 'reg-confirm-password' && showRegConfirmPassword);
+  const buddyMood: BuddyMood = focusedField.includes('password')
+    ? (passwordShown ? 'peeking' : 'hiding')
+    : errorMessage ? 'oops' : focusedField ? 'watching' : 'idle';
+  const typedLength = (focusedField === 'reg-username' ? regUsername
+    : focusedField === 'reg-email' ? regEmail : loginEmail).length;
+  const strength = [
+    regPassword.length >= 8,
+    /[a-z]/.test(regPassword) && /[A-Z]/.test(regPassword),
+    /\d/.test(regPassword),
+    /[^A-Za-z0-9]/.test(regPassword)
+  ].filter(Boolean).length;
 
   const clearFeedback = () => {
     setErrorMessage(null);
@@ -452,7 +471,9 @@ export default function NeoNovaAuthScreen({
   };
 
   return (
-    <div className="min-h-screen sm:min-h-0 bg-white text-slate-900 flex flex-col justify-center py-8 sm:py-10 px-4 sm:px-6 lg:px-8 font-sans antialiased relative">
+    <div
+      onFocus={(e) => { if (e.target instanceof HTMLInputElement) setFocusedField(e.target.id); }}
+      className="min-h-screen sm:min-h-0 bg-gradient-to-b from-indigo-100 via-white to-white text-slate-900 flex flex-col justify-center py-8 sm:py-10 px-4 sm:px-6 lg:px-8 font-sans antialiased relative">
       {/* Top Header Navigation when used as Modal / Overlay */}
       {onClose && (
         <div className="w-full max-w-md mx-auto flex items-center justify-between pb-4 mb-2 border-b border-slate-100">
@@ -476,10 +497,10 @@ export default function NeoNovaAuthScreen({
       )}
 
       <div className="sm:mx-auto sm:w-full sm:max-w-md text-center">
-        {/* Creative NeoNova Logo & Welcome Header */}
-        <div className="inline-flex items-center justify-center mb-3">
-          <NeoNovaLogo size={44} variant="badge" />
+        <div className="inline-flex items-center justify-center">
+          <NeoNovaLogo size={32} variant="badge" />
         </div>
+        <LoginBuddy mood={buddyMood} progress={typedLength} />
         <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
           {mode === 'login' && 'Welcome back'}
           {mode === 'register' && 'Create your account'}
@@ -489,7 +510,7 @@ export default function NeoNovaAuthScreen({
         <p className="mt-1 text-sm text-slate-500">
           {mode === 'login' && 'Sign in to continue learning with NeoNova'}
           {mode === 'register' && 'Start learning smarter with NeoNova'}
-          {mode === 'forgot_password' && 'Enter your registered email address'}
+          {mode === 'forgot_password' && 'Help getting back in'}
           {mode === 'reset_password' && 'Enter the 6-digit verification code'}
         </p>
       </div>
@@ -524,7 +545,7 @@ export default function NeoNovaAuthScreen({
           </div>
         )}
 
-        <div className="bg-white py-8 px-6 border border-slate-200 rounded-lg sm:px-10 shadow-xs">
+        <div className="bg-white py-6 px-6 border border-indigo-100 rounded-3xl sm:px-10 shadow-xl shadow-indigo-100">
           
           {/* Messages */}
           {errorMessage && (
@@ -536,6 +557,19 @@ export default function NeoNovaAuthScreen({
           {successMessage && (
             <div className="mb-5 p-3 rounded-md bg-green-50 border border-green-200 text-green-700 text-sm">
               {successMessage}
+            </div>
+          )}
+
+          {(mode === 'login' || mode === 'register') && (
+            <div className="relative grid grid-cols-2 p-1 mb-5 rounded-xl bg-slate-100">
+              <span aria-hidden="true"
+                className={`absolute inset-y-1 left-1 w-[calc(50%-0.25rem)] rounded-lg bg-white shadow-sm transition-transform duration-300 motion-reduce:transition-none ${mode === 'register' ? 'translate-x-full' : ''}`} />
+              {(['login', 'register'] as AuthMode[]).map((m) => (
+                <button key={m} type="button" aria-pressed={mode === m} onClick={() => handleSwitchMode(m)}
+                  className={`relative py-2 text-sm font-semibold cursor-pointer ${mode === m ? 'text-indigo-700' : 'text-slate-500'}`}>
+                  {m === 'login' ? 'Log in' : 'Sign up'}
+                </button>
+              ))}
             </div>
           )}
 
@@ -601,7 +635,7 @@ export default function NeoNovaAuthScreen({
                     required
                     autoComplete="email"
                     placeholder="name@example.com"
-                    className="block w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
+                    className="block w-full rounded-xl border-2 border-slate-200 transition-shadow focus:ring-4 focus:ring-indigo-100 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none"
                   />
                 </div>
               </div>
@@ -631,7 +665,7 @@ export default function NeoNovaAuthScreen({
                     required
                     autoComplete="current-password"
                     placeholder="Enter password"
-                    className="block w-full rounded-md border border-slate-300 pl-3 pr-10 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
+                    className="block w-full rounded-xl border-2 border-slate-200 transition-shadow focus:ring-4 focus:ring-indigo-100 pl-3 pr-10 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none"
                   />
                   <button
                     type="button"
@@ -648,7 +682,7 @@ export default function NeoNovaAuthScreen({
                 <button
                   type="submit"
                   disabled={isLoading}
-                  className="w-full flex justify-center py-2 px-4 border border-transparent rounded-md text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:opacity-60 cursor-pointer"
+                  className="w-full flex justify-center py-2 px-4 border border-transparent rounded-xl text-sm font-semibold text-white bg-gradient-to-r from-blue-600 to-violet-600 hover:brightness-110 active:scale-[0.98] transition focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:opacity-60 cursor-pointer"
                 >
                   {isLoading ? (
                     <span className="flex items-center gap-2">
@@ -693,7 +727,7 @@ export default function NeoNovaAuthScreen({
                     required
                     autoComplete="username"
                     placeholder="alexsmith"
-                    className="block w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
+                    className="block w-full rounded-xl border-2 border-slate-200 transition-shadow focus:ring-4 focus:ring-indigo-100 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none"
                   />
                 </div>
               </div>
@@ -714,7 +748,7 @@ export default function NeoNovaAuthScreen({
                     required
                     autoComplete="email"
                     placeholder="name@example.com"
-                    className="block w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
+                    className="block w-full rounded-xl border-2 border-slate-200 transition-shadow focus:ring-4 focus:ring-indigo-100 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none"
                   />
                 </div>
               </div>
@@ -735,7 +769,7 @@ export default function NeoNovaAuthScreen({
                     required
                     autoComplete="new-password"
                     placeholder="At least 8 characters"
-                    className="block w-full rounded-md border border-slate-300 pl-3 pr-10 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
+                    className="block w-full rounded-xl border-2 border-slate-200 transition-shadow focus:ring-4 focus:ring-indigo-100 pl-3 pr-10 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none"
                   />
                   <button
                     type="button"
@@ -746,6 +780,19 @@ export default function NeoNovaAuthScreen({
                   </button>
                 </div>
               </div>
+
+              {regPassword && (
+                <div aria-live="polite">
+                  <div className="flex gap-1">
+                    {[1, 2, 3, 4].map((n) => (
+                      <span key={n} className={`h-1.5 flex-1 rounded-full transition-colors ${strength >= n ? (strength < 3 ? 'bg-amber-400' : 'bg-emerald-500') : 'bg-slate-200'}`} />
+                    ))}
+                  </div>
+                  <p className="mt-1 text-xs text-slate-500">
+                    {regPassword.length < 8 ? `${8 - regPassword.length} more characters needed` : strength < 3 ? 'Okay. Add capitals, numbers or symbols.' : 'Strong password'}
+                  </p>
+                </div>
+              )}
 
               <div>
                 <label 
@@ -763,7 +810,7 @@ export default function NeoNovaAuthScreen({
                     required
                     autoComplete="new-password"
                     placeholder="Re-enter password"
-                    className="block w-full rounded-md border border-slate-300 pl-3 pr-10 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
+                    className="block w-full rounded-xl border-2 border-slate-200 transition-shadow focus:ring-4 focus:ring-indigo-100 pl-3 pr-10 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none"
                   />
                   <button
                     type="button"
@@ -779,7 +826,7 @@ export default function NeoNovaAuthScreen({
                 <button
                   type="submit"
                   disabled={isLoading}
-                  className="w-full flex justify-center py-2 px-4 border border-transparent rounded-md text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:opacity-60 cursor-pointer"
+                  className="w-full flex justify-center py-2 px-4 border border-transparent rounded-xl text-sm font-semibold text-white bg-gradient-to-r from-blue-600 to-violet-600 hover:brightness-110 active:scale-[0.98] transition focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:opacity-60 cursor-pointer"
                 >
                   {isLoading ? (
                     <span className="flex items-center gap-2">
@@ -805,161 +852,17 @@ export default function NeoNovaAuthScreen({
             </form>
           )}
 
-          {/* 3. FORGOT PASSWORD */}
-          {mode === 'forgot_password' && (
-            <form onSubmit={handleForgotPassword} className="space-y-4">
-              <div>
-                <label 
-                  htmlFor="forgot-email" 
-                  className="block text-sm font-medium text-slate-700"
-                >
-                  Email address
-                </label>
-                <div className="mt-1.5">
-                  <input
-                    id="forgot-email"
-                    type="email"
-                    value={forgotEmail}
-                    onChange={(e) => setForgotEmail(e.target.value)}
-                    required
-                    placeholder="name@example.com"
-                    className="block w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <button
-                  type="submit"
-                  disabled={isLoading}
-                  className="w-full flex justify-center py-2 px-4 border border-transparent rounded-md text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:opacity-60 cursor-pointer"
-                >
-                  {isLoading ? (
-                    <span className="flex items-center gap-2">
-                      <Loader2 size={16} className="animate-spin" />
-                      <span>Sending code...</span>
-                    </span>
-                  ) : (
-                    'Send reset code'
-                  )}
-                </button>
-              </div>
-
-              <div className="mt-4 text-center">
-                <button
-                  type="button"
-                  onClick={() => handleSwitchMode('login')}
-                  className="text-sm font-medium text-slate-600 hover:text-slate-900"
-                >
-                  Back to log in
-                </button>
-              </div>
-            </form>
-          )}
-
-          {/* 4. RESET PASSWORD */}
-          {mode === 'reset_password' && (
-            <form onSubmit={handleResetPassword} className="space-y-4">
-              {demoCode && (
-                <div className="p-3 bg-slate-50 border border-slate-200 rounded text-xs text-slate-700 text-center font-mono">
-                  Verification Code: {demoCode}
-                </div>
-              )}
-
-              <div>
-                <label 
-                  htmlFor="reset-code" 
-                  className="block text-sm font-medium text-slate-700"
-                >
-                  Reset code
-                </label>
-                <div className="mt-1.5">
-                  <input
-                    id="reset-code"
-                    type="text"
-                    value={resetCode}
-                    onChange={(e) => setResetCode(e.target.value)}
-                    required
-                    placeholder="Enter 6-digit code"
-                    className="block w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label 
-                  htmlFor="new-password" 
-                  className="block text-sm font-medium text-slate-700"
-                >
-                  New password
-                </label>
-                <div className="mt-1.5 relative">
-                  <input
-                    id="new-password"
-                    type={showNewPassword ? 'text' : 'password'}
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    required
-                    placeholder="At least 8 characters"
-                    className="block w-full rounded-md border border-slate-300 pl-3 pr-10 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowNewPassword(!showNewPassword)}
-                    className="absolute inset-y-0 right-0 flex items-center pr-3 text-slate-400 hover:text-slate-600"
-                  >
-                    {showNewPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                  </button>
-                </div>
-              </div>
-
-              <div>
-                <label 
-                  htmlFor="confirm-new-password" 
-                  className="block text-sm font-medium text-slate-700"
-                >
-                  Confirm new password
-                </label>
-                <div className="mt-1.5">
-                  <input
-                    id="confirm-new-password"
-                    type="password"
-                    value={confirmNewPassword}
-                    onChange={(e) => setConfirmNewPassword(e.target.value)}
-                    required
-                    placeholder="Re-enter new password"
-                    className="block w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <button
-                  type="submit"
-                  disabled={isLoading}
-                  className="w-full flex justify-center py-2 px-4 border border-transparent rounded-md text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:opacity-60 cursor-pointer"
-                >
-                  {isLoading ? (
-                    <span className="flex items-center gap-2">
-                      <Loader2 size={16} className="animate-spin" />
-                      <span>Updating password...</span>
-                    </span>
-                  ) : (
-                    'Save new password'
-                  )}
-                </button>
-              </div>
-
-              <div className="mt-4 text-center">
-                <button
-                  type="button"
-                  onClick={() => handleSwitchMode('login')}
-                  className="text-sm font-medium text-slate-600 hover:text-slate-900"
-                >
-                  Back to log in
-                </button>
-              </div>
-            </form>
+          {/* 3. PASSWORD HELP: no email service is connected, so no code can be sent */}
+          {(mode === 'forgot_password' || mode === 'reset_password') && (
+            <div className="space-y-4 text-center">
+              <p className="text-sm text-slate-600">
+                Password reset by email isn't available yet. If your email is a Google account, go back and use Continue with Google.
+              </p>
+              <button type="button" onClick={() => handleSwitchMode('login')}
+                className="text-sm font-semibold text-indigo-600 hover:text-indigo-800 cursor-pointer">
+                Back to log in
+              </button>
+            </div>
           )}
 
         </div>

@@ -38,6 +38,7 @@ import PaymentCheckoutModal from './components/education/PaymentCheckoutModal';
 import MobileDrawerNav from './components/education/MobileDrawerNav';
 import AccessibilityHelpModal from './components/education/AccessibilityHelpModal';
 import AdminPaymentPortalModal from './components/education/AdminPaymentPortalModal';
+import WelcomePrompt from './components/auth/WelcomePrompt';
 import NeoNovaAuthScreen, { AuthenticatedUser } from './components/auth/NeoNovaAuthScreen';
 import AIHomeworkSolverView from './components/homework/AIHomeworkSolverView';
 import AdaptivePracticeView from './components/education/AdaptivePracticeView';
@@ -219,6 +220,22 @@ export default function App() {
 
   // Auth Modal State for Guest Login & Subscription Checkout
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+  // New visitors are asked once whether they want to log in or sign up
+  const [showWelcome, setShowWelcome] = useState<boolean>(() => {
+    try {
+      return !['neonova_welcome_answered', 'neonova_auth_token', 'neonova_auth_user', 'neonova_installed_profile']
+        .some(key => localStorage.getItem(key));
+    } catch {
+      return false;
+    }
+  });
+  const answerWelcome = (wantsAccount: boolean) => {
+    try {
+      localStorage.setItem('neonova_welcome_answered', 'true');
+    } catch {}
+    setShowWelcome(false);
+    if (wantsAccount) setIsAuthModalOpen(true);
+  };
   const [authPromptMessage, setAuthPromptMessage] = useState<string | undefined>(undefined);
   const [pendingCheckout, setPendingCheckout] = useState<{
     tier: 'plus' | 'pro';
@@ -649,6 +666,7 @@ export default function App() {
           if (isTrustFooterOpen) { setIsTrustFooterOpen(false); return; }
           if (isPremiumLockOpen) { setIsPremiumLockOpen(false); return; }
           if (isPaymentCheckoutOpen) { setIsPaymentCheckoutOpen(false); return; }
+          if (showWelcome) { answerWelcome(false); return; }
           if (isAuthModalOpen) { setIsAuthModalOpen(false); return; }
           if (isMobileDrawerOpen) { setIsMobileDrawerOpen(false); return; }
           if (isHelpGuideOpen) { setIsHelpGuideOpen(false); return; }
@@ -695,7 +713,7 @@ export default function App() {
   }, [
     isReportModalOpen, isSearchOpen, isScannerOpen, isWidgetsHubOpen, isARModalOpen,
     isDrawingCanvasOpen, isProfileModalOpen, isTrustFooterOpen, isPremiumLockOpen,
-    isPaymentCheckoutOpen, isAuthModalOpen, isMobileDrawerOpen, isHelpGuideOpen,
+    isPaymentCheckoutOpen, isAuthModalOpen, showWelcome, isMobileDrawerOpen, isHelpGuideOpen,
     isAdminPortalOpen, isVoiceModalOpen, isVoiceSettingsOpen, helpMeUnderstandData.isOpen,
     isPrivacyRoute, isDeleteAccountRoute, activeTab
   ]);
@@ -1674,6 +1692,10 @@ export default function App() {
         isOpen={isAdminPortalOpen}
         onClose={() => setIsAdminPortalOpen(false)}
       />
+
+      {showWelcome && !currentUser && !isAuthModalOpen && (
+        <WelcomePrompt onYes={() => answerWelcome(true)} onNo={() => answerWelcome(false)} />
+      )}
 
       {/* Auth Modal (Guest Login / Signup / Subscription Checkout Gate) */}
       {isAuthModalOpen && (
