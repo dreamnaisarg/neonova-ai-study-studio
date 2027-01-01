@@ -678,7 +678,7 @@ export function syncClientUser(clientUser: Partial<SanitizedUser>, token?: strin
 
   // Restore user from client backup if lost during server reset (never grant unverified Pro)
   const isComplimentary = isComplimentaryProEmail(cleanEmail);
-  const { hash, salt } = hashPassword('persisted-session-safe');
+  const { hash, salt } = hashPassword(crypto.randomBytes(32).toString('hex'));
   const restoredUser: UserAccount = {
     id: clientUser.id || `usr_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`,
     username: cleanUsername || 'Cadet',

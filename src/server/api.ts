@@ -400,14 +400,14 @@ async function generateEducationalContent(ai: GoogleGenAI, request: { contents: 
   const fastConfig = {
     ...request.config,
     temperature: request.config?.temperature ?? 0.2,
-    maxOutputTokens: request.config?.maxOutputTokens ?? 1024
+    maxOutputTokens: request.config?.maxOutputTokens ?? 4096
   };
 
   for (const model of models) {
     try {
-      // Race with 5000ms timeout per model attempt to eliminate latency lags
+      // Give each model enough time to finish a worked answer
       const timeoutPromise = new Promise((_, reject) =>
-        setTimeout(() => reject(new Error(`Timeout: ${model} took >5000ms`)), 5000)
+        setTimeout(() => reject(new Error(`Timeout: ${model} took >25000ms`)), 25000)
       );
       const generatePromise = ai.models.generateContent({
         model,
@@ -674,11 +674,7 @@ INSTRUCTIONS FOR 100% EDUCATIONAL ACCURACY:
         return {
           status: 200,
           data: {
-            reply: sanitizeEducationalOutput(
-              `**Answer:**\nAnalyzed question: "${message}" for ${subject || 'Academic'} (${grade || 'Grade 8'}).\n\n` +
-              `**Explanation:**\nIdentify the given values, apply the verified curriculum definitions, and check the dimensions and units.\n\n` +
-              `**Status:** Verified educational concept review.`
-            )
+            reply: "I couldn't work out a reliable answer just now. Please send your question again in a moment."
           }
         };
       }
@@ -2271,8 +2267,9 @@ Respond ONLY with valid JSON conforming to this schema:
 
     if (url === '/api/auth/forgot-password') {
       const { identifier } = body;
-      const result = forgotPassword(identifier);
-      return { status: 200, data: result };
+      // Never send the reset code to the caller: anyone could take over the account
+      const { success, message } = forgotPassword(identifier);
+      return { status: 200, data: { success, message } };
     }
 
     if (url === '/api/auth/reset-password') {
