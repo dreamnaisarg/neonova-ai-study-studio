@@ -23,6 +23,11 @@ import {
   Volume2
 } from 'lucide-react';
 import { EduTab } from '../education/EduSidebar';
+import {
+  isNativeAndroidPlatform,
+  NativeWidgetType,
+  requestPinNativeWidget
+} from '../../lib/nativeBridge';
 
 export interface HomeScreenWidgetsHubProps {
   isOpen: boolean;
@@ -114,6 +119,20 @@ export default function HomeScreenWidgetsHub({
   // PWA install prompt event
   const [deferredInstallPrompt, setDeferredInstallPrompt] = useState<any>(null);
   const [isInstalled, setIsInstalled] = useState(false);
+  const [pinMessage, setPinMessage] = useState<string>('');
+  const isNativeAndroid = isNativeAndroidPlatform();
+
+  const handlePinWidget = async (widgetType: NativeWidgetType, label: string) => {
+    setPinMessage('');
+    const result = await requestPinNativeWidget(widgetType);
+    if (result.requested) {
+      setPinMessage(`Confirm the prompt on your home screen to place ${label}.`);
+    } else if (!isNativeAndroid) {
+      setPinMessage('Install the NeoNova Android app to pin native widgets directly, or long-press the app icon → Widgets.');
+    } else {
+      setPinMessage(`Your launcher does not allow direct pinning. Long-press the NeoNova app icon → Widgets to drag ${label} onto your home screen.`);
+    }
+  };
 
   // Check notification permission on mount
   useEffect(() => {
@@ -320,50 +339,6 @@ export default function HomeScreenWidgetsHub({
 
         {/* Content Body */}
         <div className="p-4 sm:p-6 overflow-y-auto space-y-6 flex-1">
-          {/* Top Banner: In-app Notification Permission Card */}
-          <div className="p-4 rounded-2xl bg-gradient-to-r from-indigo-600 to-cyan-600 text-white shadow-md flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-white/20 backdrop-blur-xs flex items-center justify-center shrink-0">
-                <Bell size={20} className="animate-bounce" />
-              </div>
-              <div>
-                <h4 className="text-sm font-bold">Never Miss Daily Study Time</h4>
-                <p className="text-xs text-indigo-100">
-                  {notifPermission === 'granted'
-                    ? '✓ Device push notifications enabled. You will receive alarms at your scheduled time.'
-                    : 'Enable browser notifications to receive study alarms, streak reminders, and homework deadlines.'}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 w-full sm:w-auto">
-              {notifPermission !== 'granted' ? (
-                <button
-                  type="button"
-                  onClick={handleRequestNotificationPermission}
-                  className="w-full sm:w-auto px-4 py-2 rounded-xl bg-white text-indigo-700 text-xs font-bold hover:bg-indigo-50 shadow-sm transition-all cursor-pointer whitespace-nowrap"
-                >
-                  Enable Notifications
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={handleTriggerTestReminder}
-                  className="w-full sm:w-auto px-3.5 py-2 rounded-xl bg-white/20 hover:bg-white/30 text-white text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5"
-                >
-                  <Volume2 size={14} />
-                  <span>Test Alarm Sound</span>
-                </button>
-              )}
-            </div>
-          </div>
-
-          {testNotificationSent && (
-            <div className="p-3 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 text-xs rounded-xl flex items-center gap-2 animate-in fade-in">
-              <CheckCircle2 size={16} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
-              <span>Study alarm test chime fired! Your notification and sound are fully working.</span>
-            </div>
-          )}
 
           {notifError && (
             <div className="p-3 bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200 text-xs rounded-xl flex items-center justify-between gap-2 animate-in fade-in">
@@ -775,24 +750,55 @@ export default function HomeScreenWidgetsHub({
                 </div>
               )}
 
-              {/* Instructions on how to Pin to Android / iOS */}
-              <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2">
+              {/* Native Android Widgets One-Tap Pinning & Long-Press Instructions */}
+              <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-3">
                 <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
                   <Smartphone size={14} className="text-indigo-600" />
-                  <span>How to Add NeoNova & Widgets to Your Phone:</span>
+                  <span>Add Native Widgets to Your Home Screen</span>
                 </h4>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {[
+                    { id: 'daily_study' as NativeWidgetType, label: 'Daily Study (4×2)', desc: 'Goal & progress bar' },
+                    { id: 'daily_challenge' as NativeWidgetType, label: 'Daily Challenge (3×2)', desc: 'Challenge status & start' },
+                    { id: 'quick_access' as NativeWidgetType, label: 'Quick Access (4×2)', desc: '5 instant study shortcuts' },
+                    { id: 'study_reminder' as NativeWidgetType, label: 'Study Reminder (3×2)', desc: 'Next scheduled session' }
+                  ].map(w => (
+                    <button
+                      key={w.id}
+                      type="button"
+                      onClick={() => handlePinWidget(w.id, w.label)}
+                      className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-indigo-400 text-left flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-bold text-slate-900 dark:text-white truncate">{w.label}</p>
+                        <p className="text-[10px] text-slate-500 truncate">{w.desc}</p>
+                      </div>
+                      <span className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-[10px] font-bold">
+                        <Plus size={11} /> Add
+                      </span>
+                    </button>
+                  ))}
+                </div>
+
+                {pinMessage && (
+                  <p className="text-[11px] font-medium text-indigo-700 dark:text-indigo-300 bg-indigo-50/80 dark:bg-indigo-950/40 border border-indigo-200/70 dark:border-indigo-800 rounded-xl px-3 py-2">
+                    {pinMessage}
+                  </p>
+                )}
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[11px] text-slate-600 dark:text-slate-400">
+                  <div className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-1">
+                    <p className="font-bold text-slate-800 dark:text-slate-200">🤖 Android App (Long-Press Icon):</p>
+                    <p>1. Long-press the <strong>NeoNova app icon</strong> on your home screen.</p>
+                    <p>2. Tap <strong>Widgets</strong> (or use shortcuts like <strong>NeoPlanner</strong> & <strong>Homework AI</strong>).</p>
+                    <p>3. Drag any of the 4 NeoNova widgets onto your screen.</p>
+                  </div>
                   <div className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-1">
                     <p className="font-bold text-slate-800 dark:text-slate-200">📱 iPhone (iOS Safari):</p>
                     <p>1. Tap the <strong>Share button (⎋)</strong> at the bottom of Safari.</p>
                     <p>2. Scroll down and tap <strong>&apos;Add to Home Screen&apos; (⊞)</strong>.</p>
-                    <p>3. Long-press home screen to add notifications widget!</p>
-                  </div>
-                  <div className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-1">
-                    <p className="font-bold text-slate-800 dark:text-slate-200">🤖 Android (Chrome):</p>
-                    <p>1. Tap the <strong>Three-dots menu (⋮)</strong> in Chrome.</p>
-                    <p>2. Tap <strong>&apos;Install App&apos;</strong> or &apos;Add to Home Screen&apos;.</p>
-                    <p>3. Long-press app icon for quick shortcuts to <strong>AR Lab</strong> & <strong>Scan</strong>!</p>
+                    <p>3. Long-press home screen to manage shortcuts.</p>
                   </div>
                 </div>
 
@@ -974,7 +980,7 @@ export default function HomeScreenWidgetsHub({
         {/* Footer */}
         <div className="p-3 sm:p-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 flex items-center justify-between">
           <span className="text-[11px] text-slate-500">
-            Widgets sync automatically with your local study schedule and PWA app shortcuts.
+            Native Android home screen widgets sync automatically inside the installed Google Play app.
           </span>
           <button
             type="button"

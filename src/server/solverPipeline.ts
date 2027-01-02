@@ -1,4 +1,5 @@
 import { GoogleGenAI } from '@google/genai';
+import { generateEducationalContent, extractJsonFromText } from './aiClient';
 import type { SymbolicMathResult } from './symbolicMathEngine';
 
 async function getSymbolicMathEngine() {
@@ -448,12 +449,12 @@ export async function processEducationalProblem(
     }
   }
 
-  const hasDeterministicResult = structuredSteps !== null && structuredSteps.finalAnswer !== 'Analyzing solution...';
+  const hasDeterministicResult = Boolean(mathRes?.isMath && mathRes.finalAnswer && !/[a-z]{12,}/i.test(rawQuestion));
 
   // J. General Educational Synthesis & Structured Multi-Stage Solver
   if (!structuredSteps) {
     confidenceState = 'Needs Review';
-    engineUsedName = 'Curriculum Cross-Reference';
+    engineUsedName = 'NeoNova Educational Engine';
     sourceDistinction = 'AI-assisted pedagogical explanation';
     structuredSteps = {
       quickAnswer: '',
@@ -477,19 +478,27 @@ export async function processEducationalProblem(
   let similarPracticeQuestions: SimilarPracticeQuestion[] = [];
 
   try {
+    const referenceContext = structuredSteps.finalAnswer
+      ? (hasDeterministicResult
+          ? `Pre-Verified Mathematical Computation: "${structuredSteps.finalAnswer}" (Formula: ${structuredSteps.formula}). Verify this matches the exact student question and never contradict verified math.`
+          : `Relevant Reference Note (${structuredSteps.formula}): ${structuredSteps.finalAnswer}. Answer the student's actual question accurately and completely—do NOT blindly copy this reference if the student is asking a different sub-question about the topic.`)
+      : 'Solve this question with maximum precision, rigorous step-by-step calculations, correct units, correct negative signs, and accurate scientific/mathematical/historical facts.';
+
     const prompt = `Student Question: "${rawQuestion}"
 Grade Level: ${grade} (Grades 1 to 12)
 Subject: ${subject}
 Curriculum Board: ${board.toUpperCase()} (Textbook reference: ${curriculumMatch?.textbook || 'Standard curriculum syllabus'})
-${hasDeterministicResult ? `Pre-Verified Engine Deterministic Final Answer: "${structuredSteps.finalAnswer}" (Formula: ${structuredSteps.formula})` : 'Solve this question with maximum precision, rigorous step-by-step calculations, correct units, correct negative signs, and accurate scientific/mathematical notation.'}
+${referenceContext}
 ${ocrResult ? `Multimodal Vision Details: ${JSON.stringify(ocrResult)}` : ''}
 
 CRITICAL RULES FOR ACCURACY:
-1. ${hasDeterministicResult ? `NEVER contradict the pre-verified final answer "${structuredSteps.finalAnswer}". Use this exact result.` : 'Compute the exact final answer. Preserve all fractions, square roots, signs, exponents, scientific notation, and physical units.'}
-2. Provide a "quickAnswer" (a concise 1-sentence answer for students who just want the direct solution) AND a "finalAnswer".
-3. Provide step-by-step intermediate calculations leading logically from the original problem to the final answer.
-4. Provide a student-friendly explanation tailored to ${grade} students in ${subject}, including real-world analogies and memory tips.
-5. Provide EXACTLY 3 progressive multiple-choice practice questions (Easy, Medium, Hard).
+1. Directly and accurately answer the exact question asked. Compute exact final answers, preserving fractions, square roots, negative signs, exponents, scientific notation, and SI units.
+2. Double-check all arithmetic, algebra, chemical equations, historical dates, and grammar rules before responding.
+3. Provide a "quickAnswer" (a concise 1-sentence direct answer) AND a "finalAnswer".
+4. Provide step-by-step intermediate reasoning/calculations leading logically from the problem to the final answer.
+5. Provide a student-friendly explanation tailored to ${grade} students in ${subject}, including real-world analogies and memory tips.
+6. Provide EXACTLY 3 progressive multiple-choice practice questions (Easy, Medium, Hard).
+7. Branding rule: You are NeoNova (created by Naisarg Ramdatti). Never mention Gemini, Google, or any underlying model or provider name.
 
 Respond strictly with valid JSON conforming to this schema:
 {
@@ -534,20 +543,19 @@ Respond strictly with valid JSON conforming to this schema:
   ]
 }`;
 
-    const aiRes = await ai.models.generateContent({
-      model: 'gemini-3.8-flash',
+    const aiRes = await generateEducationalContent(ai, {
       contents: [{ text: prompt }],
       config: {
-        systemInstruction: `You are the master educational explanation and accuracy verification assistant for NeoNova.
-You provide 100% verified educational answers for Grades 1–12, zero hallucinations, step-by-step working, correct units, and 3 progressive practice questions. Output strictly valid JSON.`,
+        systemInstruction: `You are NeoNova's master educational explanation and accuracy verification assistant, created by Naisarg Ramdatti.
+You provide 100% accurate educational answers across all school subjects (Grades 1–12), zero hallucinations, rigorous step-by-step working, correct units, and 3 progressive practice questions. Output strictly valid JSON. Never mention Gemini, Google, or any third-party AI model/provider name.`,
         responseMimeType: 'application/json'
       }
     });
 
-    const fullResponseText = aiRes.text?.trim() || '';
+    const fullResponseText = aiRes?.text?.trim() || '';
     if (fullResponseText) {
       try {
-        const parsed = JSON.parse(fullResponseText);
+        const parsed = extractJsonFromText(fullResponseText);
 
         if (!hasDeterministicResult) {
           if (parsed.finalAnswer) {
@@ -633,6 +641,33 @@ You provide 100% verified educational answers for Grades 1–12, zero hallucinat
     }
   } catch (err: any) {
     console.warn('AI explanation generation error:', err);
+    if (!hasDeterministicResult) {
+      return {
+        success: false,
+        question: rawQuestion,
+        subject,
+        grade,
+        curriculumBoard: board,
+        ocrData: ocrResult,
+        isMath: false,
+        engineUsed: engineUsedName,
+        structuredSteps: {
+          ...structuredSteps,
+          finalAnswer: structuredSteps.finalAnswer || 'Unable to compute answer right now.',
+          verification: {
+            status: 'Unable to Verify',
+            method: 'Educational AI Service',
+            details: err?.message || 'The study assistant could not reach the solver service. Please try again.',
+            engineUsed: 'Curriculum Cross-Reference'
+          }
+        },
+        narrativeExplanation: 'Unable to reach the NeoNova study service right now. Please check your connection or API configuration and try again.',
+        confidenceState: 'Unable to Verify',
+        sourceDistinction: 'AI-assisted pedagogical explanation',
+        similarPracticeQuestions: [],
+        error: err?.message || 'Educational solver service temporarily unavailable'
+      };
+    }
     narrativeExplanation = `Solution computed directly via NeoNova's verified engine.\n\nFinal Answer: ${structuredSteps.finalAnswer}`;
   }
 

@@ -583,16 +583,21 @@ export default function AdaptivePracticeView({
     { name: 'Skill Education', icon: '🎨' }
   ];
 
-  // Load weak topics from student memory
+  // Load weak topics from student memory (authenticated owner only)
   useEffect(() => {
+    const authToken = typeof window !== 'undefined' ? localStorage.getItem('neonova_auth_token') || '' : '';
+    if (!authToken) return;
     fetch('/api/student/memory', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ userId })
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${authToken}`
+      },
+      body: JSON.stringify({ token: authToken })
     })
-      .then(res => res.json())
+      .then(res => (res.ok ? res.json() : null))
       .then(data => {
-        if (data.success && data.profile?.weakTopics) {
+        if (data?.success && data.profile?.weakTopics) {
           setWeakTopicsList(data.profile.weakTopics);
         }
       })
@@ -649,23 +654,29 @@ export default function AdaptivePracticeView({
       setScore(s => s + 1);
     }
 
-    // Record into student learning memory on backend
+    // Record into student learning memory on backend (when signed in)
     try {
-      await fetch('/api/student/record-attempt', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          userId,
-          subject: currentSubject,
-          topic: currentQ.topic,
-          question: currentQ.question,
-          studentAnswer: currentQ.options[selectedOption],
-          correctAnswer: currentQ.options[currentQ.correctIndex],
-          isCorrect,
-          mistakeCategory: isCorrect ? undefined : currentQ.commonMistakeCategory,
-          explanation: currentQ.explanation
-        })
-      });
+      const authToken = typeof window !== 'undefined' ? localStorage.getItem('neonova_auth_token') || '' : '';
+      if (authToken) {
+        await fetch('/api/student/record-attempt', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${authToken}`
+          },
+          body: JSON.stringify({
+            token: authToken,
+            subject: currentSubject,
+            topic: currentQ.topic,
+            question: currentQ.question,
+            studentAnswer: currentQ.options[selectedOption],
+            correctAnswer: currentQ.options[currentQ.correctIndex],
+            isCorrect,
+            mistakeCategory: isCorrect ? undefined : currentQ.commonMistakeCategory,
+            explanation: currentQ.explanation
+          })
+        });
+      }
     } catch (e) {
       console.warn('Failed to record practice attempt:', e);
     }

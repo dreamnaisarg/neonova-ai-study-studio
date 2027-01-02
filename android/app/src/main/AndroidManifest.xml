@@ -24,6 +24,31 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
+            <!-- Deep links from native home screen widgets -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="neonova"
+                    android:host="open" />
+            </intent-filter>
+
+            <!-- Verified Android App Links for Google Play -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:host="neonovastudy.com" />
+                <data android:host="www.neonovastudy.com" />
+            </intent-filter>
+
+            <!-- Long-press app icon quick shortcuts -->
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
+
         </activity>
 
         <provider
@@ -35,6 +60,68 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths"></meta-data>
         </provider>
+
+        <!-- Google AdMob App ID (preserved) -->
+        <meta-data
+            android:name="com.google.android.gms.ads.APPLICATION_ID"
+            android:value="@string/admob_app_id" />
+
+        <!-- Home Screen Widget A: Daily Study Widget -->
+        <receiver
+            android:name=".widgets.DailyStudyWidgetProvider"
+            android:label="@string/widget_daily_study_name"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/daily_study_widget_info" />
+        </receiver>
+
+        <!-- Home Screen Widget B: Daily Challenge Widget -->
+        <receiver
+            android:name=".widgets.DailyChallengeWidgetProvider"
+            android:label="@string/widget_daily_challenge_name"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/daily_challenge_widget_info" />
+        </receiver>
+
+        <!-- Home Screen Widget C: Quick Access Widget -->
+        <receiver
+            android:name=".widgets.QuickAccessWidgetProvider"
+            android:label="@string/widget_quick_access_name"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/quick_access_widget_info" />
+        </receiver>
+
+        <!-- Home Screen Widget D: Study Reminder Widget -->
+        <receiver
+            android:name=".widgets.StudyReminderWidgetProvider"
+            android:label="@string/widget_study_reminder_name"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/study_reminder_widget_info" />
+        </receiver>
+
     </application>
 
     <!-- Permissions strictly required for core educational features -->

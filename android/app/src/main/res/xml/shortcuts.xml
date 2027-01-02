@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="neoplanner"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_neoplanner_short"
+        android:shortcutLongLabel="@string/shortcut_neoplanner_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="neonova://open/neoplanner"
+            android:targetPackage="com.firstlightstudios.neonova"
+            android:targetClass="com.firstlightstudios.neonova.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="homework"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_homework_short"
+        android:shortcutLongLabel="@string/shortcut_homework_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="neonova://open/homework"
+            android:targetPackage="com.firstlightstudios.neonova"
+            android:targetClass="com.firstlightstudios.neonova.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="daily_challenge"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_challenge_short"
+        android:shortcutLongLabel="@string/shortcut_challenge_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="neonova://open/daily_challenge"
+            android:targetPackage="com.firstlightstudios.neonova"
+            android:targetClass="com.firstlightstudios.neonova.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="alerts"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_reminders_short"
+        android:shortcutLongLabel="@string/shortcut_reminders_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="neonova://open/alerts"
+            android:targetPackage="com.firstlightstudios.neonova"
+            android:targetClass="com.firstlightstudios.neonova.MainActivity" />
+    </shortcut>
+</shortcuts>

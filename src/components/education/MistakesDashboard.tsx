@@ -37,13 +37,21 @@ export default function MistakesDashboard({
   const fetchStudentMemory = async () => {
     setIsLoading(true);
     try {
+      const authToken = typeof window !== 'undefined' ? localStorage.getItem('neonova_auth_token') || '' : '';
+      if (!authToken) {
+        setIsLoading(false);
+        return;
+      }
       const res = await fetch('/api/student/memory', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId })
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${authToken}`
+        },
+        body: JSON.stringify({ token: authToken })
       });
       const data = await res.json();
-      if (data.success) {
+      if (res.ok && data.success) {
         setProfile(data.profile);
       }
     } catch (e) {
@@ -60,13 +68,21 @@ export default function MistakesDashboard({
   const handleGenerateExamRevision = async () => {
     setIsGeneratingRevision(true);
     try {
+      const authToken = typeof window !== 'undefined' ? localStorage.getItem('neonova_auth_token') || '' : '';
+      if (!authToken) {
+        setIsGeneratingRevision(false);
+        return;
+      }
       const res = await fetch('/api/student/exam-revision', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId })
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${authToken}`
+        },
+        body: JSON.stringify({ token: authToken })
       });
       const data = await res.json();
-      if (data.success) {
+      if (res.ok && data.success) {
         setExamRevisionPlan(data);
       }
     } catch (e) {

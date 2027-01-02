@@ -4,6 +4,7 @@ import {
   doc, 
   getDocFromServer, 
   setDoc, 
+  updateDoc,
   getDoc, 
   collection, 
   getDocs, 
@@ -103,45 +104,146 @@ if (typeof window !== 'undefined') {
   })();
 }
 
+export interface FirestoreUserProfile {
+  id: string;
+  email: string;
+  displayName: string;
+  grade?: string;
+  avatar?: string;
+  preferredSubjects?: string[];
+  planTier: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export function sanitizeAvatarValue(raw?: string | null): string {
+  const val = (raw || '').trim();
+  if (!val) return '🎓';
+  if (/^https?:\/\//i.test(val)) {
+    return val.length <= 500 && !val.startsWith('http://') ? val : (val.length <= 500 && val.startsWith('https://') ? val : '🎓');
+  }
+  return val.slice(0, 16);
+}
+
+function sanitizeSubjectsList(subjects?: string[]): string[] | undefined {
+  if (!Array.isArray(subjects)) return undefined;
+  const cleaned = Array.from(
+    new Set(
+      subjects
+        .filter((s): s is string => typeof s === 'string')
+        .map((s) => s.trim().slice(0, 60))
+        .filter(Boolean)
+    )
+  ).slice(0, 20);
+  return cleaned;
+}
+
+// Helper: Fetch User Profile from Firestore
+export async function getUserProfileFromFirestore(uid: string): Promise<FirestoreUserProfile | null> {
+  if (!uid) return null;
+  const userRef = doc(db, 'users', uid);
+  try {
+    const snap = await getDoc(userRef);
+    return snap.exists() ? (snap.data() as FirestoreUserProfile) : null;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `users/${uid}`);
+  }
+}
+
 // Helper: Sync User Profile to Firestore
-export async function syncUserProfileToFirestore(user: User, additionalData?: { grade?: string; planTier?: string; studentName?: string }) {
+export async function syncUserProfileToFirestore(
+  user: User,
+  additionalData?: {
+    grade?: string;
+    studentName?: string;
+    avatar?: string;
+    preferredSubjects?: string[];
+    onlyIfMissing?: boolean;
+  }
+): Promise<FirestoreUserProfile | null> {
   if (!user || !user.uid) return null;
   const userRef = doc(db, 'users', user.uid);
   const now = new Date().toISOString();
-  const isComplimentary = isComplimentaryProEmail(user.email);
-  
+
+  let existingSnap;
   try {
-    const existingSnap = await getDoc(userRef);
-    if (!existingSnap.exists()) {
-      const profile = {
-        id: user.uid,
-        email: user.email || '',
-        displayName: additionalData?.studentName || user.displayName || user.email?.split('@')[0] || 'Student',
-        grade: additionalData?.grade || 'Grade 10',
-        planTier: isComplimentary ? 'pro' : (additionalData?.planTier || 'starter'),
-        createdAt: now,
-        updatedAt: now
-      };
+    existingSnap = await getDoc(userRef);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `users/${user.uid}`);
+  }
+
+  if (!existingSnap.exists()) {
+    const cleanName = (additionalData?.studentName || user.displayName || user.email?.split('@')[0] || 'Student').trim().slice(0, 100) || 'Student';
+    const cleanGrade = (additionalData?.grade || 'Grade 8').trim().slice(0, 40) || 'Grade 8';
+    const cleanAvatar = sanitizeAvatarValue(additionalData?.avatar || user.photoURL || '🎓');
+    const cleanSubjects = sanitizeSubjectsList(additionalData?.preferredSubjects);
+    // Always self-initialize Firestore user doc as 'starter' to satisfy firestore.rules.
+    // Complimentary Pro access for dreamnaisarg@gmail.com is enforced authoritatively by app/server.
+    const profile: FirestoreUserProfile = {
+      id: user.uid,
+      email: (user.email || '').slice(0, 254),
+      displayName: cleanName,
+      grade: cleanGrade,
+      avatar: cleanAvatar,
+      ...(cleanSubjects && cleanSubjects.length > 0 ? { preferredSubjects: cleanSubjects } : {}),
+      planTier: 'starter',
+      createdAt: now,
+      updatedAt: now
+    };
+    try {
       await setDoc(userRef, profile);
       return profile;
-    } else {
-      const data = existingSnap.data();
-      const updated = {
-        ...data,
-        updatedAt: now,
-        ...(additionalData?.grade ? { grade: additionalData.grade } : {}),
-        ...(isComplimentary
-          ? { planTier: 'pro' }
-          : additionalData?.planTier && additionalData.planTier !== 'starter'
-            ? { planTier: additionalData.planTier }
-            : {}),
-        ...(additionalData?.studentName ? { displayName: additionalData.studentName } : {})
-      };
-      await setDoc(userRef, updated, { merge: true });
-      return updated;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `users/${user.uid}`);
     }
-  } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `users/${user.uid}`);
+  } else {
+    const data = existingSnap.data() as FirestoreUserProfile;
+    if (additionalData?.onlyIfMissing) {
+      return data;
+    }
+    const patch: Record<string, unknown> = { updatedAt: now };
+    let hasProfileChange = false;
+
+    if (typeof additionalData?.studentName === 'string' && additionalData.studentName.trim()) {
+      const nextName = additionalData.studentName.trim().slice(0, 100);
+      if (nextName !== data.displayName) {
+        patch.displayName = nextName;
+        hasProfileChange = true;
+      }
+    }
+    if (typeof additionalData?.grade === 'string' && additionalData.grade.trim()) {
+      const nextGrade = additionalData.grade.trim().slice(0, 40);
+      if (nextGrade !== data.grade) {
+        patch.grade = nextGrade;
+        hasProfileChange = true;
+      }
+    }
+    if (typeof additionalData?.avatar === 'string' && additionalData.avatar.trim()) {
+      const nextAvatar = sanitizeAvatarValue(additionalData.avatar);
+      if (nextAvatar !== data.avatar) {
+        patch.avatar = nextAvatar;
+        hasProfileChange = true;
+      }
+    }
+    const cleanSubjects = sanitizeSubjectsList(additionalData?.preferredSubjects);
+    if (cleanSubjects) {
+      const prevSubjects = Array.isArray(data.preferredSubjects) ? data.preferredSubjects : [];
+      if (JSON.stringify(cleanSubjects) !== JSON.stringify(prevSubjects)) {
+        patch.preferredSubjects = cleanSubjects;
+        hasProfileChange = true;
+      }
+    }
+
+    if (!hasProfileChange) {
+      return data;
+    }
+
+    try {
+      await updateDoc(userRef, patch);
+      return { ...data, ...(patch as Partial<FirestoreUserProfile>) };
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `users/${user.uid}`);
+    }
   }
 }
 

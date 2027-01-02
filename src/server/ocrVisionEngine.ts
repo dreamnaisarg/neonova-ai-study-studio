@@ -1,4 +1,5 @@
 import { GoogleGenAI } from '@google/genai';
+import { generateEducationalContent, extractJsonFromText } from './aiClient';
 
 export interface ImageQualityReport {
   isAcceptable: boolean;
@@ -178,8 +179,7 @@ export async function analyzeEducationalImage(
       }
     ];
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-3.8-flash',
+    const response = await generateEducationalContent(ai, {
       contents: parts,
       config: {
         systemInstruction: OCR_SYSTEM_PROMPT,
@@ -187,7 +187,7 @@ export async function analyzeEducationalImage(
       }
     });
 
-    const responseText = response.text?.trim() || '';
+    const responseText = response?.text?.trim() || '';
     if (!responseText) {
       return {
         success: false,
@@ -208,7 +208,7 @@ export async function analyzeEducationalImage(
       };
     }
 
-    const parsed = JSON.parse(responseText);
+    const parsed = extractJsonFromText(responseText);
 
     const validSubjects = ['Mathematics', 'Science', 'English', 'Hindi', 'Gujarati', 'French', 'Social Science', 'Computer Science', 'General Knowledge', 'Other'];
     const detectedSubject = validSubjects.includes(parsed.detectedSubject) ? parsed.detectedSubject : 'Mathematics';

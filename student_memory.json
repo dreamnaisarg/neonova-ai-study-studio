@@ -1,0 +1,24 @@
+{
+  "usr_1798639603843_ca9353472361": {
+    "userId": "usr_1798639603843_ca9353472361",
+    "curriculum": {
+      "country": "India",
+      "board": "cbse",
+      "grade": "Grade 8",
+      "textbook": "NCERT Mathematics"
+    },
+    "preferredExplanationStyle": "step_by_step",
+    "mistakes": [],
+    "topicStats": {},
+    "weakTopics": [],
+    "recommendedTopics": [
+      {
+        "topic": "Rational Numbers & Linear Equations",
+        "subject": "Mathematics",
+        "reason": "Recommended core foundation based on Grade 8 curriculum standards.",
+        "estimatedMinutes": 15,
+        "recommendedQuestionCount": 5
+      }
+    ]
+  }
+}

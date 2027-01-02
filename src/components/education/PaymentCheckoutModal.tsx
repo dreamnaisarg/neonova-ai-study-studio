@@ -16,7 +16,10 @@ import {
 import {
   PLANS,
   VerifiedSubscriptionState,
-  isNativeAndroidApp
+  isNativeAndroidApp,
+  getEffectivePlanPrice,
+  getNormalPlanPrice,
+  getNewYearSaleTimeRemaining
 } from '../../lib/billing';
 import AdminPaymentPortalModal from './AdminPaymentPortalModal';
 import { loadRazorpayScript } from '../../lib/cardPaymentService';
@@ -66,10 +69,19 @@ export default function PaymentCheckoutModal({
     }
   }, [isOpen, targetTier, initialBillingCycle]);
 
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  useEffect(() => {
+    if (!isOpen) return;
+    const tId = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(tId);
+  }, [isOpen]);
+
   const currentPlan = PLANS[tier];
-  const finalPrice = billingCycle === 'monthly'
-    ? (tier === 'plus' ? 99 : 199)
-    : (tier === 'plus' ? 899 : 1799);
+  const saleTimer = getNewYearSaleTimeRemaining(nowMs);
+  const normalPrice = getNormalPlanPrice(tier, billingCycle);
+  const finalPrice = getEffectivePlanPrice(tier, billingCycle, nowMs);
+  const plusPriceNow = getEffectivePlanPrice('plus', billingCycle, nowMs);
+  const proPriceNow = getEffectivePlanPrice('pro', billingCycle, nowMs);
 
   // Razorpay Standard Web Checkout
   const handleRazorpayCheckout = async () => {
@@ -182,9 +194,8 @@ export default function PaymentCheckoutModal({
         setSubmissionStatus('FAILED');
         const desc = resp.error?.description || 'Payment failed or was declined by card/bank.';
         if (/website|domain|registered/i.test(desc)) {
-          const currentOrigin = typeof window !== 'undefined' ? window.location.origin : '';
           setVerificationError(
-            `${desc} (Active page origin: ${currentOrigin} | Active key: ${razorpayKeyId}. Ensure this exact URL is registered under Razorpay Dashboard -> Account & Settings -> Website and App Settings.)`
+            'Payment checkout is temporarily unavailable on this address. Please try again in a moment or contact support.'
           );
         } else {
           setVerificationError(desc);
@@ -303,9 +314,21 @@ export default function PaymentCheckoutModal({
                   </p>
                 </div>
                 <div className="text-right sm:border-l sm:border-indigo-200/80 sm:pl-4">
-                  <div className="text-2xl font-black text-slate-900">
-                    ₹{finalPrice}
-                    <span className="text-xs font-normal text-slate-500">/{billingCycle === 'monthly' ? 'month' : 'year'}</span>
+                  {saleTimer.active && (
+                    <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-cyan-600 text-white text-[9px] font-extrabold uppercase tracking-wider mb-1">
+                      New Year 2027 • 50% OFF ({saleTimer.days}d {String(saleTimer.hours).padStart(2, '0')}h {String(saleTimer.minutes).padStart(2, '0')}m)
+                    </div>
+                  )}
+                  <div className="flex items-baseline justify-end gap-1.5">
+                    {saleTimer.active && (
+                      <span className="text-xs font-semibold text-slate-400 line-through">
+                        ₹{normalPrice}
+                      </span>
+                    )}
+                    <span className="text-2xl font-black text-slate-900">
+                      ₹{finalPrice}
+                      <span className="text-xs font-normal text-slate-500">/{billingCycle === 'monthly' ? 'month' : 'year'}</span>
+                    </span>
                   </div>
                   <span className="text-[10px] text-emerald-700 font-medium block mt-0.5">
                     18% GST Included • Instant Activation
@@ -323,7 +346,7 @@ export default function PaymentCheckoutModal({
                       tier === 'plus' ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    NeoNova Plus (₹99)
+                    NeoNova Plus (₹{plusPriceNow})
                   </button>
                   <button
                     type="button"
@@ -332,7 +355,7 @@ export default function PaymentCheckoutModal({
                       tier === 'pro' ? 'bg-white text-purple-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    NeoNova Pro (₹199)
+                    NeoNova Pro (₹{proPriceNow})
                   </button>
                 </div>
                 <div className="flex bg-slate-100 p-1 rounded-xl border border-slate-200">

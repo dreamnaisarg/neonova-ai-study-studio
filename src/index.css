@@ -58,3 +58,18 @@ html, body {
   outline-offset: 2px;
 }
 
+/* Keep Tidio floating launcher hidden when closed so it never blocks bottom-right buttons */
+html:not(.tidio-support-open) #tidio-chat,
+html:not(.tidio-support-open) #tidio-chat-iframe {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  visibility: hidden !important;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}

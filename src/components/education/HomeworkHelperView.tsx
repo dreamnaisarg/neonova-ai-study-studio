@@ -84,15 +84,41 @@ export default function HomeworkHelperView({
   const activeNotebook = notebooks.find(n => n.id === activeNotebookId) || notebooks[0];
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const blurTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [sessionDropdownOpen, setSessionDropdownOpen] = useState(false);
+  const [isTypingFocus, setIsTypingFocus] = useState(false);
 
-  // Auto-scroll to bottom of chat
+  // Auto-scroll to bottom of chat when messages update or keyboard opens
   useEffect(() => {
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [activeNotebook?.messages, isLoading]);
+  }, [activeNotebook?.messages, isLoading, isTypingFocus]);
+
+  // Auto-resize textarea height cleanly as student types
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 112)}px`;
+  }, [inputMessage]);
+
+  const handleInputFocus = () => {
+    if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
+    setIsTypingFocus(true);
+    setTimeout(() => {
+      if (scrollRef.current) {
+        scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+      }
+    }, 150);
+  };
+
+  const handleInputBlur = () => {
+    if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
+    blurTimerRef.current = setTimeout(() => setIsTypingFocus(false), 120);
+  };
 
   const handleCopyText = async (id: string, text: string) => {
     try {
@@ -147,25 +173,25 @@ export default function HomeworkHelperView({
   ];
 
   return (
-    <div className="max-w-4xl mx-auto flex flex-col h-[calc(100dvh-170px)] sm:h-[calc(100dvh-135px)] min-h-[480px] max-h-[960px] bg-white border border-slate-200/90 rounded-3xl shadow-xs overflow-hidden font-sans">
+    <div className="w-full max-w-4xl mx-auto flex-1 min-h-0 md:flex-none flex flex-col md:h-[calc(100dvh-135px)] md:min-h-[480px] md:max-h-[960px] bg-white border border-slate-200/90 rounded-2xl sm:rounded-3xl shadow-xs overflow-hidden font-sans">
       
-      {/* 1. Sleek Apple-style Cockpit Header */}
-      <div className="px-4 sm:px-6 py-3.5 border-b border-slate-100 bg-white/95 backdrop-blur-md flex items-center justify-between gap-3 shrink-0 z-10">
+      {/* 1. Sleek Header (compacts automatically while typing on mobile) */}
+      <div className={`px-3 sm:px-6 ${isTypingFocus ? 'py-1.5 md:py-3.5' : 'py-2.5 sm:py-3.5'} border-b border-slate-100 bg-white/95 backdrop-blur-md flex items-center justify-between gap-2 sm:gap-3 shrink-0 z-10`}>
         
         {/* Left: Brand Identity & Active Subject */}
-        <div className="flex items-center gap-3 min-w-0">
-          <NeoNovaLogo size={34} glow className="shrink-0" />
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+          <NeoNovaLogo size={isTypingFocus ? 26 : 30} glow className="shrink-0 sm:w-[34px] sm:h-[34px]" />
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <h1 className="text-sm sm:text-base font-bold text-slate-900 tracking-tight truncate">
-                AI Homework Helper
+                NeoNova Chat
               </h1>
               <span className="hidden sm:inline-flex px-2 py-0.5 rounded-full text-[10px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-100/80">
                 {activeNotebook?.subject || currentSubject}
               </span>
             </div>
-            <p className="text-[11px] text-slate-400 font-medium truncate">
-              {currentGrade} &middot; Adaptive Step-by-Step Tutor
+            <p className={`text-[11px] text-slate-400 font-medium truncate ${isTypingFocus ? 'hidden md:block' : ''}`}>
+              {currentGrade} &middot; NeoNova Step-by-Step Study Tutor
             </p>
           </div>
         </div>
@@ -268,7 +294,7 @@ export default function HomeworkHelperView({
       {/* 2. Messages Stream */}
       <div 
         ref={scrollRef}
-        className="flex-1 overflow-y-auto px-4 sm:px-6 py-6 space-y-6 bg-slate-50/50"
+        className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-6 py-3 sm:py-6 space-y-4 sm:space-y-6 bg-slate-50/50"
       >
         {activeNotebook && activeNotebook.messages.length > 0 ? (
           activeNotebook.messages.map((msg, index) => {
@@ -310,7 +336,7 @@ export default function HomeworkHelperView({
                       <div className="flex items-center justify-between pb-3 mb-3 border-b border-slate-100 text-[11px] text-slate-500">
                         <div className="flex items-center gap-1.5 font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-100">
                           <ShieldCheck size={13} className="text-emerald-600" />
-                          <span>Verified Solution Engine</span>
+                          <span>NeoNova Verified Answer</span>
                         </div>
                         <span className="text-[10px] text-slate-400 font-mono">
                           {msg.timestamp || 'Now'}
@@ -457,7 +483,7 @@ export default function HomeworkHelperView({
             </div>
             <div className="bg-white border border-slate-200/90 p-4 rounded-3xl rounded-bl-xs text-xs text-slate-600 flex items-center gap-2.5 shadow-xs">
               <Loader2 size={15} className="animate-spin text-indigo-600" />
-              <span>NeoNova is verifying calculations and crafting step-by-step explanation...</span>
+              <span>NeoNova is thinking and crafting your step-by-step answer...</span>
             </div>
           </div>
         )}
@@ -476,21 +502,21 @@ export default function HomeworkHelperView({
         )}
       </div>
 
-      {/* 3. Modern Apple-level Input Dock */}
-      <div className="p-3 sm:p-4 border-t border-slate-100 bg-white space-y-2.5 shrink-0">
+      {/* 3. Spacious Mobile & Desktop Input Dock */}
+      <div className={`px-2.5 sm:px-4 ${isTypingFocus ? 'py-2 md:py-4' : 'py-2.5 sm:py-4'} border-t border-slate-100 bg-white space-y-2 shrink-0`}>
         
         {/* Attached Photo Preview Bar */}
         {attachedImage && (
-          <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-2xl flex items-center justify-between gap-3 animate-in fade-in">
-            <div className="flex items-center gap-3">
+          <div className="p-2 bg-slate-50 border border-slate-200 rounded-2xl flex items-center justify-between gap-3 animate-in fade-in">
+            <div className="flex items-center gap-2.5">
               <img
                 src={`data:${attachedImage.mimeType};base64,${attachedImage.data}`}
                 alt="Selected homework"
-                className="w-10 h-10 object-cover rounded-xl border border-slate-200 shadow-2xs"
+                className="w-9 h-9 object-cover rounded-xl border border-slate-200 shadow-2xs"
               />
               <div>
                 <p className="text-xs font-bold text-slate-800">Homework Photo Attached</p>
-                <p className="text-[10px] text-slate-500">Ready to solve with multimodal OCR</p>
+                <p className="text-[10px] text-slate-500">Ready to solve with visual analysis</p>
               </div>
             </div>
             <button
@@ -505,7 +531,7 @@ export default function HomeworkHelperView({
         )}
 
         {/* Input Form Bar */}
-        <form onSubmit={onSendMessage} className="flex items-center gap-1.5 sm:gap-2">
+        <form onSubmit={onSendMessage} className="flex flex-col sm:flex-row sm:items-end gap-2">
           <input
             type="file"
             ref={fileInputRef}
@@ -514,70 +540,119 @@ export default function HomeworkHelperView({
             className="hidden"
           />
 
-          {/* Camera Scanner Button */}
-          <button
-            type="button"
-            onClick={onOpenScanner}
-            disabled={isLoading}
-            className="w-10 h-10 sm:w-11 sm:h-11 flex items-center justify-center bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-2xl transition-all cursor-pointer disabled:opacity-50 shrink-0"
-            title="Scan Homework with Camera"
-          >
-            <Camera size={18} />
-          </button>
+          {/* Main Auto-Growing Typing Field + Primary Send on Mobile */}
+          <div className="flex items-end gap-1.5 sm:gap-2 flex-1 min-w-0">
+            {/* Desktop Action Icons inline */}
+            <div className="hidden sm:flex items-center gap-1.5 shrink-0 pb-0.5">
+              <button
+                type="button"
+                onClick={onOpenScanner}
+                disabled={isLoading}
+                className="w-10 h-10 flex items-center justify-center bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl transition-all cursor-pointer disabled:opacity-50"
+                title="Scan Homework with Camera"
+              >
+                <Camera size={18} />
+              </button>
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={isLoading}
+                className="w-10 h-10 flex items-center justify-center bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl transition-all cursor-pointer disabled:opacity-50"
+                title="Upload Photo / Worksheet"
+              >
+                <Paperclip size={18} />
+              </button>
+              <button
+                type="button"
+                onClick={onToggleDictation}
+                disabled={isLoading}
+                className={`w-10 h-10 flex items-center justify-center rounded-xl transition-all cursor-pointer disabled:opacity-50 ${
+                  isDictating
+                    ? 'bg-rose-600 text-white animate-pulse shadow-md'
+                    : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                }`}
+                title={isDictating ? 'Stop recording...' : 'Dictate question with voice'}
+              >
+                <Mic size={18} />
+              </button>
+            </div>
 
-          {/* File Upload Button */}
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            disabled={isLoading}
-            className="w-10 h-10 sm:w-11 sm:h-11 flex items-center justify-center bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-2xl transition-all cursor-pointer disabled:opacity-50 shrink-0"
-            title="Upload Photo / Worksheet"
-          >
-            <Paperclip size={18} />
-          </button>
+            <textarea
+              ref={textareaRef}
+              rows={1}
+              value={inputMessage}
+              onFocus={handleInputFocus}
+              onBlur={handleInputBlur}
+              onChange={(e) => setInputMessage(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  onSendMessage();
+                }
+              }}
+              disabled={isLoading}
+              placeholder={
+                attachedImage
+                  ? 'Describe what to solve in the attached photo...'
+                  : `Ask any ${activeNotebook?.subject || currentSubject} question...`
+              }
+              className="flex-1 min-w-0 min-h-[44px] max-h-28 resize-none bg-slate-50 hover:bg-slate-100/70 focus:bg-white border border-slate-200/90 focus:border-indigo-500 rounded-2xl px-3.5 py-2.5 text-base sm:text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-indigo-500/20 transition-all leading-snug"
+            />
 
-          {/* Voice Dictation Button */}
-          <button
-            type="button"
-            onClick={onToggleDictation}
-            disabled={isLoading}
-            className={`w-10 h-10 sm:w-11 sm:h-11 flex items-center justify-center rounded-2xl transition-all cursor-pointer disabled:opacity-50 shrink-0 ${
-              isDictating 
-                ? 'bg-rose-600 text-white animate-pulse shadow-md' 
-                : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
-            }`}
-            title={isDictating ? "Stop recording..." : "Dictate question with voice"}
-          >
-            <Mic size={18} />
-          </button>
+            {/* Send Button */}
+            <button
+              type="submit"
+              disabled={isLoading || (!inputMessage.trim() && !attachedImage)}
+              className="h-11 px-4 sm:px-5 bg-indigo-600 hover:bg-indigo-700 active:scale-98 text-white font-bold text-xs rounded-2xl transition-all cursor-pointer disabled:opacity-40 flex items-center justify-center gap-1.5 shadow-sm shrink-0"
+            >
+              <span className="hidden sm:inline">Ask</span>
+              <Send size={15} />
+            </button>
+          </div>
 
-          {/* Main Input Text Field */}
-          <input
-            type="text"
-            value={inputMessage}
-            onChange={(e) => setInputMessage(e.target.value)}
-            disabled={isLoading}
-            placeholder={
-              attachedImage 
-                ? "Describe what to solve in the attached photo..."
-                : `Ask any ${activeNotebook?.subject || currentSubject} question...`
-            }
-            className="flex-1 min-w-0 bg-slate-50 hover:bg-slate-100/70 focus:bg-white border border-slate-200/80 focus:border-indigo-500 rounded-2xl px-4 py-2.5 text-xs sm:text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-indigo-500/20 transition-all shadow-inner"
-          />
-
-          {/* Send Button */}
-          <button
-            type="submit"
-            disabled={isLoading || (!inputMessage.trim() && !attachedImage)}
-            className="h-10 sm:h-11 px-4 sm:px-5 bg-indigo-600 hover:bg-indigo-700 active:scale-98 text-white font-bold text-xs rounded-2xl transition-all cursor-pointer disabled:opacity-40 flex items-center gap-1.5 shadow-sm shrink-0"
-          >
-            <span className="hidden sm:inline">Ask</span>
-            <Send size={14} />
-          </button>
+          {/* Mobile Compact Media Row (Hidden automatically while typing to keep answer + typing area huge) */}
+          {!isTypingFocus && (
+            <div className="flex sm:hidden items-center justify-between gap-2 pt-0.5">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={onOpenScanner}
+                  disabled={isLoading}
+                  className="px-2.5 py-1.5 flex items-center gap-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-[11px] font-semibold transition-all cursor-pointer disabled:opacity-50"
+                >
+                  <Camera size={14} />
+                  <span>Scan</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={isLoading}
+                  className="px-2.5 py-1.5 flex items-center gap-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-[11px] font-semibold transition-all cursor-pointer disabled:opacity-50"
+                >
+                  <Paperclip size={14} />
+                  <span>Photo</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onToggleDictation}
+                  disabled={isLoading}
+                  className={`px-2.5 py-1.5 flex items-center gap-1 rounded-xl text-[11px] font-semibold transition-all cursor-pointer disabled:opacity-50 ${
+                    isDictating
+                      ? 'bg-rose-600 text-white animate-pulse'
+                      : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                  }`}
+                >
+                  <Mic size={14} />
+                  <span>{isDictating ? 'Stop' : 'Voice'}</span>
+                </button>
+              </div>
+              <span className="font-mono text-[10px] text-slate-400">{currentGrade}</span>
+            </div>
+          )}
         </form>
 
-        {/* Tone and Grade Indicator Footnote */}
-        <div className="flex items-center justify-between px-1.5 text-[11px] text-slate-400">
+        {/* Tone and Grade Indicator Footnote (Desktop or idle only) */}
+        <div className={`items-center justify-between px-1.5 text-[11px] text-slate-400 ${isTypingFocus ? 'hidden' : 'hidden sm:flex'}`}>
           <div className="flex items-center gap-1.5">
             <span>Tone:</span>
             <button

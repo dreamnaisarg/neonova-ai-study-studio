@@ -157,6 +157,146 @@ export function canAccessFeature(userTier: PlanTier, featureId: string): { allow
   };
 }
 
+// ============================================================================
+// NEW YEAR 2027 SALE (50% OFF ALL PAID PLANS, AUTO-REVERTS JAN 10, 2027 UTC)
+// ============================================================================
+export const NEW_YEAR_2027_SALE_END_ISO = '2027-01-10T00:00:00.000Z';
+export const NEW_YEAR_2027_SALE_END_MS = new Date(NEW_YEAR_2027_SALE_END_ISO).getTime();
+export const NEW_YEAR_2027_DISCOUNT_RATIO = 0.5;
+
+export function isNewYear2027SaleActive(nowMs: number = Date.now()): boolean {
+  return nowMs < NEW_YEAR_2027_SALE_END_MS;
+}
+
+export function getNormalPlanPrice(tier: PlanTier, billingCycle: 'monthly' | 'yearly'): number {
+  const cfg = PLANS[tier];
+  if (!cfg) return 0;
+  return billingCycle === 'yearly' ? cfg.priceYearlyValue : cfg.priceMonthlyValue;
+}
+
+export function getEffectivePlanPrice(
+  tier: PlanTier,
+  billingCycle: 'monthly' | 'yearly',
+  nowMs: number = Date.now()
+): number {
+  const normal = getNormalPlanPrice(tier, billingCycle);
+  if (normal <= 0) return 0;
+  if (!isNewYear2027SaleActive(nowMs)) return normal;
+  return Math.max(1, Math.round(normal * NEW_YEAR_2027_DISCOUNT_RATIO));
+}
+
+export function getNewYearSaleTimeRemaining(nowMs: number = Date.now()): {
+  active: boolean;
+  days: number;
+  hours: number;
+  minutes: number;
+  seconds: number;
+  totalMs: number;
+} {
+  const totalMs = Math.max(0, NEW_YEAR_2027_SALE_END_MS - nowMs);
+  if (totalMs <= 0) {
+    return { active: false, days: 0, hours: 0, minutes: 0, seconds: 0, totalMs: 0 };
+  }
+  const totalSeconds = Math.floor(totalMs / 1000);
+  const days = Math.floor(totalSeconds / 86400);
+  const hours = Math.floor((totalSeconds % 86400) / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  return { active: true, days, hours, minutes, seconds, totalMs };
+}
+
+export function formatSubscriptionRemaining(
+  sub: VerifiedSubscriptionState | null | undefined,
+  nowMs: number = Date.now()
+): {
+  statusKind: 'starter' | 'active' | 'lifetime' | 'expired';
+  title: string;
+  remainingText: string;
+  expiryDateText: string | null;
+  daysRemaining: number | null;
+  hoursRemaining: number | null;
+} {
+  if (!sub || sub.tier === 'starter') {
+    return {
+      statusKind: 'starter',
+      title: 'NeoNova Starter (Free)',
+      remainingText: 'No expiration — free forever',
+      expiryDateText: null,
+      daysRemaining: null,
+      hoursRemaining: null
+    };
+  }
+
+  if (sub.provider === COMPLIMENTARY_PRO_PROVIDER || sub.expiryTime === COMPLIMENTARY_PRO_EXPIRY) {
+    return {
+      statusKind: 'lifetime',
+      title: `${PLANS[sub.tier].name} (Unlimited)`,
+      remainingText: 'Unlimited access — never expires',
+      expiryDateText: null,
+      daysRemaining: null,
+      hoursRemaining: null
+    };
+  }
+
+  if (!sub.expiryTime) {
+    return {
+      statusKind: 'active',
+      title: PLANS[sub.tier].name,
+      remainingText: 'Active subscription (no expiry date on file)',
+      expiryDateText: null,
+      daysRemaining: null,
+      hoursRemaining: null
+    };
+  }
+
+  const expiryMs = new Date(sub.expiryTime).getTime();
+  if (isNaN(expiryMs)) {
+    return {
+      statusKind: 'active',
+      title: PLANS[sub.tier].name,
+      remainingText: 'Active subscription',
+      expiryDateText: null,
+      daysRemaining: null,
+      hoursRemaining: null
+    };
+  }
+
+  const expiryDateText = new Date(expiryMs).toLocaleDateString('en-US', {
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric'
+  });
+
+  const diffMs = expiryMs - nowMs;
+  if (diffMs <= 0) {
+    return {
+      statusKind: 'expired',
+      title: PLANS[sub.tier].name,
+      remainingText: `Expired on ${expiryDateText}`,
+      expiryDateText,
+      daysRemaining: 0,
+      hoursRemaining: 0
+    };
+  }
+
+  const totalHours = Math.floor(diffMs / (1000 * 60 * 60));
+  const daysRemaining = Math.floor(totalHours / 24);
+  const hoursRemaining = totalHours % 24;
+  const remainingText =
+    daysRemaining > 0
+      ? `${daysRemaining} day${daysRemaining === 1 ? '' : 's'}, ${hoursRemaining} hour${hoursRemaining === 1 ? '' : 's'} remaining`
+      : `${Math.max(1, hoursRemaining)} hour${hoursRemaining === 1 ? '' : 's'} remaining`;
+
+  return {
+    statusKind: 'active',
+    title: PLANS[sub.tier].name,
+    remainingText,
+    expiryDateText,
+    daysRemaining,
+    hoursRemaining
+  };
+}
+
 export interface VerifiedSubscriptionState {
   tier: PlanTier;
   sku?: string;
@@ -179,7 +319,7 @@ const STORAGE_KEY_SUBSCRIPTION = 'NEONOVA_SUBSCRIPTION_VERIFIED_STATE';
 const COMPLIMENTARY_PRO_PROVIDER = 'NeoNova Complimentary Pro Entitlement';
 
 export const COMPLIMENTARY_PRO_EMAILS = new Set<string>([
-  'dreamfind4424@gmail.com',
+  'dreamnaisarg@gmail.com',
 ]);
 
 export const COMPLIMENTARY_PRO_EXPIRY = '2099-12-31T23:59:59.000Z';
@@ -231,25 +371,33 @@ export function getStoredEntitlement(): VerifiedSubscriptionState {
     const raw = localStorage.getItem(STORAGE_KEY_SUBSCRIPTION);
     let parsed: VerifiedSubscriptionState | null = raw ? JSON.parse(raw) : null;
 
-    // Never allow a complimentary Pro record to carry over to any other user or guest
-    if (parsed?.provider === COMPLIMENTARY_PRO_PROVIDER) {
+    // Never allow a complimentary or unlimited Pro record to carry over to any other user or guest
+    if (
+      parsed?.provider === COMPLIMENTARY_PRO_PROVIDER ||
+      parsed?.expiryTime === COMPLIMENTARY_PRO_EXPIRY
+    ) {
       localStorage.removeItem(STORAGE_KEY_SUBSCRIPTION);
       parsed = null;
     }
-    
-    // Also check authenticated user profile for paid plan tier & expiry
+
+    // Also check authenticated user profile for paid plan tier & expiry (excluding unauthorized complimentary records)
     if (!parsed || parsed.tier === 'starter') {
-      if (authUser && (authUser.planTier === 'plus' || authUser.planTier === 'pro') && authUser.subscriptionStatus === 'active') {
+      if (
+        authUser &&
+        (authUser.planTier === 'plus' || authUser.planTier === 'pro') &&
+        authUser.subscriptionStatus === 'active' &&
+        authUser.subscriptionExpires !== COMPLIMENTARY_PRO_EXPIRY
+      ) {
         const now = Date.now();
         const cycle: 'monthly' | 'yearly' = authUser.billingCycle === 'yearly' ? 'yearly' : 'monthly';
-        const exp = authUser.subscriptionExpires ? new Date(authUser.subscriptionExpires).getTime() : (now + 30 * 24 * 60 * 60 * 1000);
-        if (!isNaN(exp) && now < exp) {
+        const exp = authUser.subscriptionExpires ? new Date(authUser.subscriptionExpires).getTime() : 0;
+        if (exp > 0 && !isNaN(exp) && now < exp) {
           parsed = {
             tier: authUser.planTier,
             sku: authUser.planTier === 'plus' ? SKU_PLUS : SKU_PRO,
             status: 'active',
             billingCycle: cycle,
-            expiryTime: authUser.subscriptionExpires || new Date(exp).toISOString(),
+            expiryTime: authUser.subscriptionExpires,
             purchaseTime: authUser.createdAt || new Date(now).toISOString(),
             studentName: authUser.studentName || authUser.username,
             provider: 'NeoNova Student Account Entitlement'
@@ -623,12 +771,12 @@ export async function initiatePlayBillingPurchase(
   message: string;
   verifiedState?: VerifiedSubscriptionState;
 }> {
-  const sku = targetTier === 'plus' ? SKU_PLUS : SKU_PRO;
+  const tierLabel = targetTier === 'plus' ? 'NeoNova Plus' : 'NeoNova Pro';
 
   return {
     success: false,
     status: 'requires_android_play_store',
-    message: `Google Play Billing is configured for SKU "${sku}". To activate your subscription with real Google Play Billing, launch NeoNova from the installed Android app (via Google Play Store).`
+    message: `To activate ${tierLabel} via Google Play Billing, open NeoNova from the installed Android app.`
   };
 }
 

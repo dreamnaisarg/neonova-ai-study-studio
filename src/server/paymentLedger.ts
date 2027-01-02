@@ -3,6 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { updateUserSubscription } from './userStore';
 import { lookupProviderSettlement, registerVerifiedProviderSettlement } from './paymentProviderService';
+import { isProductionEnv, logSecurityEvent, verifyAdminKey, verifyHmacSha256 } from './security';
 
 export type PaymentStatus = 
   | 'PENDING'
@@ -806,9 +807,10 @@ export function adminApproveTransaction(params: {
   adminName?: string;
   adminNotes?: string;
 }): { success: boolean; error?: string; transaction?: AuthoritativeTransaction } {
-  // Authorize administrator credentials
-  if (params.adminKey !== 'naisarg-admin-2026' && params.adminKey !== 'naisarg2007') {
+  // Authorize administrator credentials strictly against ADMIN_KEY env secret
+  if (!verifyAdminKey(params.adminKey)) {
     logAdminAction('UNAUTHORIZED_ATTEMPT', 'APPROVE_FAIL', params.transactionId, 'Invalid admin key');
+    logSecurityEvent({ severity: 'high', category: 'admin', event: 'Unauthorized approve-transaction attempt', details: params.transactionId });
     return { success: false, error: 'Unauthorized administrator credentials.' };
   }
 
@@ -871,8 +873,9 @@ export function adminRejectTransaction(params: {
   reason?: string;
   adminName?: string;
 }): { success: boolean; error?: string; transaction?: AuthoritativeTransaction } {
-  if (params.adminKey !== 'naisarg-admin-2026' && params.adminKey !== 'naisarg2007') {
+  if (!verifyAdminKey(params.adminKey)) {
     logAdminAction('UNAUTHORIZED_ATTEMPT', 'REJECT_FAIL', params.transactionId, 'Invalid admin key');
+    logSecurityEvent({ severity: 'high', category: 'admin', event: 'Unauthorized reject-transaction attempt', details: params.transactionId });
     return { success: false, error: 'Unauthorized administrator credentials.' };
   }
 
@@ -932,7 +935,9 @@ export function adminRefundTransaction(params: {
   reason?: string;
   adminName?: string;
 }): { success: boolean; error?: string } {
-  if (params.adminKey !== 'naisarg-admin-2026' && params.adminKey !== 'naisarg2007') {
+  if (!verifyAdminKey(params.adminKey)) {
+    logAdminAction('UNAUTHORIZED_ATTEMPT', 'REFUND_FAIL', params.transactionId, 'Invalid admin key');
+    logSecurityEvent({ severity: 'high', category: 'admin', event: 'Unauthorized refund-transaction attempt', details: params.transactionId });
     return { success: false, error: 'Unauthorized administrator credentials.' };
   }
 
@@ -996,8 +1001,9 @@ export function adminAuthorizeTransaction(params: {
   status: PaymentStatus;
   notes?: string;
 }): { success: boolean; error?: string; transaction?: AuthoritativeTransaction } {
-  if (params.adminKey !== 'naisarg-admin-2026' && params.adminKey !== 'naisarg2007') {
+  if (!verifyAdminKey(params.adminKey)) {
     logAdminAction('UNAUTHORIZED_ATTEMPT', 'AUTHORIZE_FAIL', params.transactionId, 'Invalid admin key');
+    logSecurityEvent({ severity: 'high', category: 'admin', event: 'Unauthorized authorize-transaction attempt', details: params.transactionId });
     return { success: false, error: 'Unauthorized administrator credentials.' };
   }
 
@@ -1212,16 +1218,65 @@ export function verifyCardPaymentAuthoritative(params: {
     };
   }
 
-  // Cryptographic signature check if signature and secret are present
-  if (params.gatewaySignature && params.razorpaySecret && params.gatewayOrderId && params.gatewaySignature !== 'authoritative_mock_sig') {
-    try {
-      const generatedSignature = crypto
-        .createHmac('sha256', params.razorpaySecret)
-        .update(`${params.gatewayOrderId}|${paymentId}`)
-        .digest('hex');
+  // Prevent reusing the same gatewayPaymentId across different orders
+  const duplicatePayment = transactions.find(
+    (t, idx) =>
+      idx !== txnIndex &&
+      t.gatewayPaymentId &&
+      t.gatewayPaymentId.toLowerCase() === paymentId.toLowerCase() &&
+      t.status === 'VERIFIED'
+  );
+  if (duplicatePayment) {
+    logSecurityEvent({ severity: 'high', category: 'payment', event: 'Duplicate gatewayPaymentId replay blocked', actorId: params.accountId, details: orderId });
+    return {
+      success: false,
+      status: 'FAILED',
+      reason: 'DUPLICATE_PAYMENT_ID',
+      message: 'This payment reference has already been used for another order.'
+    };
+  }
 
-      if (generatedSignature !== params.gatewaySignature) {
+  // Enforce order ownership if bound to a real account
+  if (txn.accountId && txn.accountId !== 'student-default' && params.accountId && txn.accountId !== params.accountId) {
+    logSecurityEvent({ severity: 'high', category: 'payment', event: 'Cross-account payment claim blocked', actorId: params.accountId, details: orderId });
+    return {
+      success: false,
+      status: 'FAILED',
+      reason: 'ORDER_OWNER_MISMATCH',
+      message: 'This order belongs to a different account.'
+    };
+  }
+
+  // Cryptographic HMAC-SHA256 signature verification
+  const isProd = isProductionEnv();
+  if (isProd || (params.razorpaySecret && params.gatewaySignature)) {
+    if (!params.razorpaySecret || !params.gatewaySignature || !params.gatewayOrderId) {
+      logSecurityEvent({ severity: 'high', category: 'payment', event: 'Missing gateway signature/secret in card verification', actorId: params.accountId, details: orderId });
+      return {
+        success: false,
+        status: 'FAILED',
+        reason: 'SIGNATURE_REQUIRED',
+        message: 'Gateway cryptographic signature is required to verify payment.'
+      };
+    }
+    if (isProd && params.gatewaySignature === 'authoritative_mock_sig') {
+      logSecurityEvent({ severity: 'critical', category: 'payment', event: 'Mock payment signature rejected in production', actorId: params.accountId, details: orderId });
+      return {
+        success: false,
+        status: 'FAILED',
+        reason: 'SIGNATURE_INVALID',
+        message: 'Invalid payment signature.'
+      };
+    }
+    if (params.gatewaySignature !== 'authoritative_mock_sig') {
+      const valid = verifyHmacSha256(
+        `${params.gatewayOrderId}|${paymentId}`,
+        params.gatewaySignature,
+        params.razorpaySecret
+      );
+      if (!valid) {
         logAdminAction('SECURITY_SWITCH', 'SIGNATURE_MISMATCH', orderId, 'HMAC SHA256 validation failed');
+        logSecurityEvent({ severity: 'high', category: 'payment', event: 'Card payment HMAC mismatch', actorId: params.accountId, details: orderId });
         return {
           success: false,
           status: 'FAILED',
@@ -1229,7 +1284,7 @@ export function verifyCardPaymentAuthoritative(params: {
           message: 'Cryptographic signature verification failed. Possible payload tampering detected.'
         };
       }
-    } catch {}
+    }
   }
 
   const expectedAmount = params.expectedTier === 'plus'
@@ -1289,17 +1344,15 @@ export function processPaymentWebhookAuthoritative(params: {
   orderId?: string;
   error?: string;
 } {
-  if (params.webhookSecret && params.signature) {
-    try {
-      const expected = crypto
-        .createHmac('sha256', params.webhookSecret)
-        .update(params.rawBody)
-        .digest('hex');
-      if (expected !== params.signature) {
-        return { success: false, status: 'rejected', error: 'Invalid webhook signature' };
-      }
-    } catch (e: any) {
-      return { success: false, status: 'rejected', error: e.message };
+  const isProd = isProductionEnv();
+  if (isProd && (!params.webhookSecret || !params.signature)) {
+    logSecurityEvent({ severity: 'high', category: 'payment', event: 'Rejected unsigned payment webhook in production' });
+    return { success: false, status: 'rejected', error: 'Webhook signature verification is required.' };
+  }
+  if (params.webhookSecret) {
+    if (!params.signature || !verifyHmacSha256(params.rawBody, params.signature, params.webhookSecret)) {
+      logSecurityEvent({ severity: 'high', category: 'payment', event: 'Rejected payment webhook with invalid HMAC signature' });
+      return { success: false, status: 'rejected', error: 'Invalid webhook signature' };
     }
   }
 

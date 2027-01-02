@@ -30,7 +30,7 @@ async function runTestSuite() {
     });
     const res = await handleWorkerRequest(req);
     assert(res.status === 204, 'CORS preflight returns 204 No Content');
-    assert(res.headers.get('Access-Control-Allow-Origin') === '*', 'CORS preflight includes Allow-Origin');
+    assert(res.headers.get('Access-Control-Allow-Origin') === 'https://neonovastudy.com', 'CORS preflight echoes exact allowed origin (no wildcard *)');
   }
 
   // 2. Malformed JSON

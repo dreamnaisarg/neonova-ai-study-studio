@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   GraduationCap, 
   BookOpen, 
@@ -20,10 +20,11 @@ import {
   Lock,
   Mail,
   CheckCircle2,
-  ShieldAlert
+  ShieldAlert,
+  MessageCircle
 } from 'lucide-react';
 import { GRADES, SUBJECTS } from '../../types';
-import { PlanTier, PLANS, getPlayStoreSubscriptionUrl, VerifiedSubscriptionState, saveActiveSubscriptionPlan, isNativeAndroidApp } from '../../lib/billing';
+import { PlanTier, PLANS, getPlayStoreSubscriptionUrl, VerifiedSubscriptionState, formatSubscriptionRemaining, isNativeAndroidApp } from '../../lib/billing';
 
 interface SettingsPageProps {
   currentGrade: string;
@@ -60,6 +61,7 @@ interface SettingsPageProps {
   onReplaySplash?: () => void;
   isGuest?: boolean;
   onOpenLogin?: () => void;
+  onOpenSupport?: () => void;
 }
 
 export default function SettingsPage({
@@ -86,17 +88,43 @@ export default function SettingsPage({
   onUpdateSubscription,
   onReplaySplash,
   isGuest = false,
-  onOpenLogin
+  onOpenLogin,
+  onOpenSupport
 }: SettingsPageProps) {
-  const [board, setBoard] = useState('CBSE / National Curriculum');
-  const [language, setLanguage] = useState('English');
-  const [aiStyle, setAiStyle] = useState('Detailed Step-by-Step');
-  const [explanationLevel, setExplanationLevel] = useState('Grade-Appropriate');
-  const [voiceEnabled, setVoiceEnabled] = useState(true);
-  const [dailyReminders, setDailyReminders] = useState(true);
+  const SETTINGS_PREFS_KEY = 'neonova_settings_prefs_v1';
+  const loadSavedPref = <T,>(key: string, fallback: T): T => {
+    try {
+      const raw = localStorage.getItem(SETTINGS_PREFS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed[key] !== undefined) return parsed[key] as T;
+      }
+    } catch {}
+    return fallback;
+  };
+
+  const [board, setBoard] = useState(() => loadSavedPref('board', 'CBSE / National Curriculum'));
+  const [language, setLanguage] = useState(() => loadSavedPref('language', 'English'));
+  const [aiStyle, setAiStyle] = useState(() => loadSavedPref('aiStyle', 'Detailed Step-by-Step'));
+  const [explanationLevel, setExplanationLevel] = useState(() => loadSavedPref('explanationLevel', 'Grade-Appropriate'));
+  const [voiceEnabled, setVoiceEnabled] = useState(() => loadSavedPref('voiceEnabled', true));
+  const [dailyReminders, setDailyReminders] = useState(() => loadSavedPref('dailyReminders', true));
   const [nameInput, setNameInput] = useState(studentName);
   const [savedSuccess, setSavedSuccess] = useState(false);
   const isNativeAndroid = isNativeAndroidApp();
+
+  useEffect(() => {
+    if (studentName) setNameInput(studentName);
+  }, [studentName]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        SETTINGS_PREFS_KEY,
+        JSON.stringify({ board, language, aiStyle, explanationLevel, voiceEnabled, dailyReminders })
+      );
+    } catch {}
+  }, [board, language, aiStyle, explanationLevel, voiceEnabled, dailyReminders]);
 
   const allAvailableSubjects = [
     'Mathematics',
@@ -411,22 +439,27 @@ export default function SettingsPage({
 
                 <div className="flex flex-wrap items-center gap-2 pt-2 sm:pt-0">
                   {currentTier !== 'starter' && (
-                    <span className="text-[11px] font-mono text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg flex items-center gap-1 font-bold">
+                    <span className="text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg flex items-center gap-1 font-bold">
                       <CheckCircle2 size={12} className="text-emerald-600" />
-                      <span>Active {subscriptionState?.billingCycle === 'yearly' ? 'Yearly' : 'Monthly'}</span>
+                      <span>
+                        {formatSubscriptionRemaining(subscriptionState).statusKind === 'lifetime'
+                          ? 'Active Unlimited'
+                          : `Active ${subscriptionState?.billingCycle === 'yearly' ? 'Yearly' : 'Monthly'}`}
+                      </span>
                     </span>
                   )}
-                  {currentTier !== 'starter' && (
-                    <a
-                      href={getPlayStoreSubscriptionUrl()}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="px-3 py-1.5 bg-white hover:bg-slate-100 text-indigo-700 border border-slate-200 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer shadow-2xs"
-                    >
-                      <span>Manage Subscription</span>
-                      <ExternalLink size={12} />
-                    </a>
-                  )}
+                  {currentTier !== 'starter' &&
+                    formatSubscriptionRemaining(subscriptionState).statusKind !== 'lifetime' && (
+                      <a
+                        href={getPlayStoreSubscriptionUrl()}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-3 py-1.5 bg-white hover:bg-slate-100 text-indigo-700 border border-slate-200 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                      >
+                        <span>Manage Subscription</span>
+                        <ExternalLink size={12} />
+                      </a>
+                    )}
                   <button
                     type="button"
                     onClick={onNavigateToPlans}
@@ -442,19 +475,25 @@ export default function SettingsPage({
               {currentTier !== 'starter' && (
                 <div className="p-3 rounded-lg bg-indigo-50/70 border border-indigo-100 text-xs flex flex-wrap items-center justify-between gap-2">
                   <div className="space-y-0.5">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-700 block">Subscription Duration & Status</span>
-                    <p className="text-slate-800 font-semibold text-xs">
-                      {subscriptionState?.billingCycle === 'yearly' ? '📅 Yearly Access Plan (365 days)' : '📅 Monthly Access Plan (30 days)'}
-                      {subscriptionState?.expiryTime && (
-                        <span className="text-slate-500 font-mono text-[11px] block mt-0.5 font-normal">
-                          Active until: {new Date(subscriptionState.expiryTime).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' })}
-                        </span>
-                      )}
-                    </p>
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-700 block">Subscription Status</span>
+                    {formatSubscriptionRemaining(subscriptionState).statusKind === 'lifetime' ? (
+                      <p className="text-slate-800 font-semibold text-xs">
+                        Unlimited Pro Access • Never expires
+                      </p>
+                    ) : (
+                      <p className="text-slate-800 font-semibold text-xs">
+                        {subscriptionState?.billingCycle === 'yearly' ? 'Yearly Access Plan' : 'Monthly Access Plan'}
+                        {subscriptionState?.expiryTime && (
+                          <span className="text-slate-500 text-[11px] block mt-0.5 font-normal">
+                            Active until {new Date(subscriptionState.expiryTime).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' })}
+                          </span>
+                        )}
+                      </p>
+                    )}
                   </div>
                   <span className="text-[10px] font-bold text-emerald-800 bg-emerald-100 border border-emerald-300 px-2.5 py-0.5 rounded-full flex items-center gap-1">
                     <Check size={11} className="text-emerald-700" />
-                    <span>Saved to Account (Preserved Across Restarts)</span>
+                    <span>Saved to Account</span>
                   </span>
                 </div>
               )}
@@ -549,23 +588,23 @@ export default function SettingsPage({
                   <div className="flex items-center gap-2 p-2 rounded-lg bg-white border border-slate-200/70">
                     <User size={14} className="text-indigo-600 shrink-0" />
                     <div className="truncate">
-                      <span className="text-[10px] text-slate-400 block">Username (Unique)</span>
-                      <span className="font-mono font-bold text-slate-800">{currentUser.username}</span>
+                      <span className="text-[10px] text-slate-400 block">Username</span>
+                      <span className="font-semibold text-slate-800">{currentUser.username}</span>
                     </div>
                   </div>
 
                   <div className="flex items-center gap-2 p-2 rounded-lg bg-white border border-slate-200/70">
                     <Mail size={14} className="text-indigo-600 shrink-0" />
                     <div className="truncate">
-                      <span className="text-[10px] text-slate-400 block">Registered Email</span>
-                      <span className="font-mono font-medium text-slate-800">{currentUser.email}</span>
+                      <span className="text-[10px] text-slate-400 block">Email</span>
+                      <span className="font-medium text-slate-800">{currentUser.email}</span>
                     </div>
                   </div>
                 </div>
 
                 <div className="flex items-center gap-1.5 text-[11px] text-slate-500 pt-1">
                   <Lock size={12} className="text-emerald-600 shrink-0" />
-                  <span>Password protected with salted 64-byte Scrypt cryptographic hash.</span>
+                  <span>Your account password is securely protected.</span>
                 </div>
               </div>
             )
@@ -581,6 +620,16 @@ export default function SettingsPage({
               <ExternalLink size={12} />
             </button>
             <div className="flex flex-wrap items-center gap-3">
+              {onOpenSupport && (
+                <button
+                  type="button"
+                  onClick={onOpenSupport}
+                  className="flex items-center gap-1.5 text-xs text-indigo-700 hover:text-indigo-900 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200/80 px-2.5 py-1 rounded-lg font-semibold cursor-pointer transition-colors"
+                >
+                  <MessageCircle size={13} className="text-indigo-600" />
+                  <span>Live Support</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {

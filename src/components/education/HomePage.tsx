@@ -23,7 +23,8 @@ import {
   Bot,
   Trophy,
   Smartphone,
-  Eye
+  Eye,
+  Activity
 } from 'lucide-react';
 import { EduTab } from './EduSidebar';
 import { SUBJECTS } from '../../types';
@@ -71,16 +72,24 @@ export default function HomePage({
   const isNativeAndroid = isNativeAndroidApp();
   const progressAnalytics = React.useMemo(() => calculateProgressAnalytics(), []);
 
-  // Load real student learning memory & recommendations
+  // Load real student learning memory & recommendations (authenticated owner only)
   React.useEffect(() => {
+    let authToken = '';
+    try {
+      authToken = localStorage.getItem('neonova_auth_token') || '';
+    } catch {}
+    if (!authToken) return;
     fetch('/api/student/memory', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ userId: 'student-1' })
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${authToken}`
+      },
+      body: JSON.stringify({ token: authToken })
     })
-      .then(res => res.json())
+      .then(res => (res.ok ? res.json() : null))
       .then(data => {
-        if (data.success && data.profile) {
+        if (data?.success && data.profile) {
           setStudentProfile(data.profile);
         }
       })
@@ -177,16 +186,16 @@ export default function HomePage({
       action: () => launchToolOrNavigate('quiz')
     },
     {
-      id: 'daily',
-      category: 'testing' as FeatureCategory,
-      title: 'Daily 5-Question Challenge',
-      description: 'Quick daily subject mix to keep your study streak and XP active every morning.',
-      badge: 'DAILY STREAK',
-      badgeColor: 'bg-amber-100 text-amber-800',
-      icon: Clock,
-      iconColor: 'text-amber-600 bg-amber-50 border-amber-100',
+      id: 'human_body',
+      category: 'science' as FeatureCategory,
+      title: 'NeoNova Human Body Explorer',
+      description: 'Interactive 3D anatomy model with 28 organs across 7 systems, labeling activity, quizzes & AI tutor for Grades 1–12.',
+      badge: 'NEW 3D ATLAS',
+      badgeColor: 'bg-cyan-100 text-cyan-800 font-bold',
+      icon: Activity,
+      iconColor: 'text-cyan-600 bg-cyan-50 border-cyan-200',
       tierRequired: 'starter' as PlanTier,
-      action: () => launchToolOrNavigate('daily')
+      action: () => onNavigateTab('human_body')
     },
 
     // 2. AI HOMEWORK & PROBLEM SOLVING
@@ -228,25 +237,6 @@ export default function HomePage({
     },
 
     // 3. VISUAL & SCIENCE LABS
-    {
-      id: 'three_d_lab',
-      category: 'science' as FeatureCategory,
-      title: 'Scientific 3D Anatomy Lab',
-      description: 'Interactive 3D organ models (Human Body, Heart, Brain) with layer slicing & biology markers.',
-      badge: '3D SPATIAL',
-      badgeColor: 'bg-purple-100 text-purple-800',
-      icon: Layers,
-      iconColor: 'text-purple-600 bg-purple-50 border-purple-100',
-      tierRequired: 'plus' as PlanTier,
-      action: () => {
-        const access = canAccessFeature(currentTier, 'three_d_lab');
-        if (!access.allowed) {
-          onFeatureLocked?.('Scientific 3D Anatomy Lab', access.requiredTier, 'Inspect 3D anatomical models, slice cross-sections, and study internal biology.');
-        } else {
-          launchToolOrNavigate('three_d_lab');
-        }
-      }
-    },
     {
       id: 'animation_lab',
       category: 'science' as FeatureCategory,
@@ -382,7 +372,7 @@ export default function HomePage({
       icon: GraduationCap,
       iconColor: 'text-indigo-600 bg-indigo-50 border-indigo-100',
       tierRequired: 'starter' as PlanTier,
-      action: () => launchToolOrNavigate('career')
+      action: () => onNavigateTab('career')
     }
   ];
 
@@ -844,14 +834,14 @@ export default function HomePage({
               <div className="flex items-center gap-3">
                 <span className="text-xl">🔬</span>
                 <div>
-                  <h4 className="text-xs font-bold text-slate-800">Scientific 3D Lab</h4>
-                  <p className="text-[11px] text-slate-500">Inspect Heart & Blood Anatomy</p>
+                  <h4 className="text-xs font-bold text-slate-800">Human Body Explorer</h4>
+                  <p className="text-[11px] text-slate-500">Interactive 3D Organs, Labels & Quizzes</p>
                 </div>
               </div>
               <button
                 type="button"
-                onClick={() => onOpenStudyTool?.('three_d_lab')}
-                className="px-3 py-1 bg-white hover:bg-indigo-50 text-indigo-700 border border-slate-200 rounded-lg text-xs font-bold cursor-pointer"
+                onClick={() => onNavigateTab('human_body')}
+                className="px-3 py-1 bg-white hover:bg-cyan-50 text-cyan-700 border border-slate-200 rounded-lg text-xs font-bold cursor-pointer"
               >
                 Explore
               </button>

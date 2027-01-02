@@ -3,6 +3,8 @@ import { getUserByToken, registerUser } from '../src/server/userStore';
 import { canAccessFeature, hasEntitlement } from '../src/lib/billing';
 
 async function runPaymentSecuritySuite() {
+  const TEST_ADMIN_KEY = process.env.ADMIN_KEY || `test_admin_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+  process.env.ADMIN_KEY = TEST_ADMIN_KEY;
   console.log('--- NeoNova PhonePe QR Payment Security & Verification Test Suite ---');
   let passed = 0;
   let total = 0;
@@ -151,7 +153,7 @@ async function runPaymentSecuritySuite() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        adminKey: 'naisarg-admin-2026',
+        adminKey: TEST_ADMIN_KEY,
         transactionId: unreceivedRef,
         reason: 'Payment not received in PhonePe / Bank of Baroda account 5536'
       })
@@ -218,7 +220,7 @@ async function runPaymentSecuritySuite() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        adminKey: 'naisarg-admin-2026',
+        adminKey: TEST_ADMIN_KEY,
         transactionId: duplicateRef,
         orderId: order1,
         planTier: 'plus',
@@ -418,7 +420,7 @@ async function runPaymentSecuritySuite() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        adminKey: 'naisarg-admin-2026',
+        adminKey: TEST_ADMIN_KEY,
         transactionId: genuineTxnRef,
         adminName: 'Naisarg Ramdatti (Administrator)',
         adminNotes: 'Confirmed in PhonePe Merchant Bank of Baroda statement for ₹1799'

@@ -158,14 +158,10 @@ export default function PrivacyPolicyPage({ onBackToApp, onOpenDeleteAccount }: 
               This Privacy Policy explains what information is collected, how it is used, stored, and protected, and our strict zero-monetization policy regarding student information.
             </p>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 pt-4 border-t border-slate-100 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-4 border-t border-slate-100 text-xs">
               <div className="bg-slate-50 p-3 rounded-xl border border-slate-200/80">
                 <span className="text-[10px] text-slate-500 block uppercase font-medium">Developer / Author</span>
                 <strong className="text-slate-900 font-semibold">Naisarg Ramdatti</strong>
-              </div>
-              <div className="bg-slate-50 p-3 rounded-xl border border-slate-200/80">
-                <span className="text-[10px] text-slate-500 block uppercase font-medium">Package Identifier</span>
-                <span className="text-indigo-700 font-mono text-[11px] font-semibold break-all">com.firstlightstudios.neonova</span>
               </div>
               <div className="bg-slate-50 p-3 rounded-xl border border-slate-200/80">
                 <span className="text-[10px] text-slate-500 block uppercase font-medium">Effective Date</span>
@@ -174,43 +170,6 @@ export default function PrivacyPolicyPage({ onBackToApp, onOpenDeleteAccount }: 
               <div className="bg-slate-50 p-3 rounded-xl border border-slate-200/80">
                 <span className="text-[10px] text-slate-500 block uppercase font-medium">Contact Inquiries</span>
                 <a href="mailto:dreamnaisarg@gmail.com" className="text-indigo-600 hover:underline break-all font-medium">dreamnaisarg@gmail.com</a>
-              </div>
-            </div>
-
-            {/* Public Live URL */}
-            <div className="mt-5 pt-4 border-t border-slate-100 space-y-3">
-              <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-indigo-50/60 border border-indigo-200/80 p-3.5 rounded-xl">
-                <div className="flex items-center gap-2.5 overflow-hidden">
-                  <Globe size={18} className="text-indigo-600 shrink-0" />
-                  <div className="overflow-hidden">
-                    <div className="flex items-center gap-2">
-                      <span className="text-[11px] uppercase text-indigo-900 font-bold block">
-                        Official Custom Domain URL:
-                      </span>
-                    </div>
-                    <code className="text-xs font-mono font-bold text-slate-900 truncate block select-all mt-0.5">
-                      {customDomainPrivacyUrl}
-                    </code>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  id="btn-copy-custom-privacy-url"
-                  onClick={() => handleCopyText(customDomainPrivacyUrl, setCopiedCustomUrl)}
-                  className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white rounded-lg font-semibold text-xs transition-all flex items-center justify-center gap-1.5 shrink-0 cursor-pointer shadow-xs"
-                >
-                  {copiedCustomUrl ? (
-                    <>
-                      <Check size={14} />
-                      <span>Copied!</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy size={14} />
-                      <span>Copy Domain URL</span>
-                    </>
-                  )}
-                </button>
               </div>
             </div>
           </div>
@@ -293,15 +252,19 @@ export default function PrivacyPolicyPage({ onBackToApp, onOpenDeleteAccount }: 
             <ul className="space-y-2 pl-2 text-xs text-slate-600">
               <li className="flex items-start gap-2">
                 <CheckCircle2 size={14} className="text-emerald-600 mt-0.5 shrink-0" />
-                <span>We <strong>do not knowingly collect personal identifiable information</strong> from children under the age of 13.</span>
+                <span>We <strong>do not knowingly collect personally identifiable information</strong> from children under the age of 13 without appropriate parental consent.</span>
               </li>
               <li className="flex items-start gap-2">
                 <CheckCircle2 size={14} className="text-emerald-600 mt-0.5 shrink-0" />
-                <span>No targeted behavioral advertising operates on student activity.</span>
+                <span><strong>Child-Directed &amp; Non-Personalized Advertising:</strong> NeoNova may display family-safe, age-appropriate ads (via Google AdMob on Android) to help keep core educational tools free. For users <strong>under 13 years old</strong>, we strictly serve <strong>non-personalized, child-directed ads only</strong> (General/G-rated content)—with no behavioral tracking, no targeted advertising, and no interest-based profiling.</span>
               </li>
               <li className="flex items-start gap-2">
                 <CheckCircle2 size={14} className="text-emerald-600 mt-0.5 shrink-0" />
-                <span>Parents and guardians have full control to inspect, export, or permanently wipe any stored notes or progress metrics at any time.</span>
+                <span>Ad providers may use limited contextual or device-level signals strictly to deliver non-personalized, COPPA-compliant ads, prevent fraud, and cap frequency.</span>
+              </li>
+              <li className="flex items-start gap-2">
+                <CheckCircle2 size={14} className="text-emerald-600 mt-0.5 shrink-0" />
+                <span>Parents and guardians have full control to inspect, export, or permanently delete any stored notes, account records, or progress metrics at any time.</span>
               </li>
             </ul>
           </section>

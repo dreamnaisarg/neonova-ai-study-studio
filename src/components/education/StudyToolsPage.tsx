@@ -28,20 +28,21 @@ import {
   Calculator,
   Trophy,
   Smartphone,
-  Eye
+  Eye,
+  Activity,
+  CalendarClock
 } from 'lucide-react';
 import { EduTab } from './EduSidebar';
 import { PlanTier, PLANS, canAccessFeature } from '../../lib/billing';
 
 export interface ToolItem {
   id: string;
-  category: 'homework' | 'practice' | 'learning' | 'science' | 'neovision';
+  category: 'homework' | 'practice' | 'learning' | 'science';
   title: string;
   description: string;
   icon: React.ComponentType<{ size?: number; className?: string }>;
   tag?: string;
   action: () => void;
-  isNeoVision?: boolean;
 }
 
 interface StudyToolsPageProps {
@@ -49,7 +50,7 @@ interface StudyToolsPageProps {
   onOpenScanner: () => void;
   onOpenVoice?: () => void;
   onLaunchTool: (toolId: string) => void;
-  onOpenNeoVisionSection: (section: 'teacher' | 'scanner' | 'timeline' | 'room' | 'manga' | 'panic' | 'lab' | 'arena' | 'visualizer' | 'city') => void;
+  onOpenNeoVisionSection?: (section: 'teacher' | 'scanner' | 'timeline' | 'room' | 'manga' | 'panic' | 'lab' | 'arena' | 'visualizer' | 'city') => void;
   currentTier?: PlanTier;
   onFeatureLocked?: (featureName: string, requiredTier: PlanTier, description?: string) => void;
   onOpenWidgets?: () => void;
@@ -61,13 +62,11 @@ export default function StudyToolsPage({
   onOpenScanner,
   onOpenVoice,
   onLaunchTool,
-  onOpenNeoVisionSection,
   currentTier = 'starter',
   onFeatureLocked,
-  onOpenWidgets,
-  onOpenARLab
+  onOpenWidgets
 }: StudyToolsPageProps) {
-  const [activeCategory, setActiveCategory] = useState<'all' | 'homework' | 'practice' | 'learning' | 'science' | 'neovision'>('all');
+  const [activeCategory, setActiveCategory] = useState<'all' | 'homework' | 'practice' | 'learning' | 'science'>('all');
   const [searchQuery, setSearchQuery] = useState('');
 
   const categories = [
@@ -75,8 +74,7 @@ export default function StudyToolsPage({
     { id: 'homework', label: 'Homework' },
     { id: 'practice', label: 'Practice' },
     { id: 'learning', label: 'Learning' },
-    { id: 'science', label: 'Science' },
-    { id: 'neovision', label: 'NeoVision' }
+    { id: 'science', label: 'Science' }
   ];
 
   const tools: ToolItem[] = [
@@ -172,14 +170,6 @@ export default function StudyToolsPage({
       action: () => onLaunchTool('quiz')
     },
     {
-      id: 'daily_challenge',
-      category: 'practice',
-      title: 'Daily Challenge',
-      description: 'Structured 5-question daily challenge to maintain consistent study habits.',
-      icon: Award,
-      action: () => onLaunchTool('daily')
-    },
-    {
       id: 'exam_practice',
       category: 'practice',
       title: 'Exam Practice & Alarms',
@@ -191,12 +181,22 @@ export default function StudyToolsPage({
       id: 'career_match',
       category: 'practice',
       title: 'Future Career Matcher',
-      description: 'Explore futuristic careers and skill roadmaps based on your favorite subjects.',
+      description: 'Explore future careers, daily responsibilities, and study roadmaps based on your favorite subjects.',
       icon: Star,
-      action: () => onLaunchTool('career')
+      tag: 'GUIDANCE',
+      action: () => onNavigateTab('career')
     },
 
     // LEARNING
+    {
+      id: 'neoplanner',
+      category: 'learning',
+      title: 'NeoPlanner — AI Study Planner',
+      description: 'Personalized study schedules, smart missed-task rescheduling, chapter progress, exam countdowns, and synced reminders.',
+      icon: CalendarClock,
+      tag: 'NEW PLANNER',
+      action: () => onNavigateTab('neoplanner')
+    },
     {
       id: 'memory_booster',
       category: 'learning',
@@ -256,12 +256,13 @@ export default function StudyToolsPage({
       action: () => onLaunchTool('animation_lab')
     },
     {
-      id: 'scientific_3d_lab',
+      id: 'human_body_explorer',
       category: 'science',
-      title: 'Scientific 3D Anatomy Lab',
-      description: 'Interactive 3D organ scans, molecules, and biological anatomy atlas models.',
-      icon: Layers,
-      action: () => onLaunchTool('three_d_lab')
+      title: 'NeoNova Human Body Explorer',
+      description: 'Interactive 3D anatomy model with 28 organs across 7 systems, labeling activity, quizzes & AI tutor for Grades 1–12.',
+      icon: Activity,
+      tag: 'NEW 3D ATLAS',
+      action: () => onNavigateTab('human_body')
     },
     {
       id: 'ar_science_lab',
@@ -288,89 +289,6 @@ export default function StudyToolsPage({
           onLaunchTool('phone_widgets');
         }
       }
-    },
-
-    // NEOVISION
-    {
-      id: 'neo_teacher',
-      category: 'neovision',
-      title: 'Hologram Teacher',
-      description: 'Virtual interactive teacher avatar explaining complex science topics.',
-      icon: Bot,
-      isNeoVision: true,
-      action: () => onOpenNeoVisionSection('teacher')
-    },
-    {
-      id: 'neo_scanner',
-      category: 'neovision',
-      title: 'History Scanner',
-      description: 'Scan real-world objects to explore historical timelines and scientific origins.',
-      icon: Search,
-      isNeoVision: true,
-      action: () => onOpenNeoVisionSection('scanner')
-    },
-    {
-      id: 'neo_visualizer',
-      category: 'neovision',
-      title: 'Formula Visualizer',
-      description: 'Real-time graphical visualizer for quadratic equations and physics waves.',
-      icon: Sparkles,
-      isNeoVision: true,
-      action: () => onOpenNeoVisionSection('visualizer')
-    },
-    {
-      id: 'neo_lab',
-      category: 'neovision',
-      title: 'Scientific Sandbox Lab',
-      description: 'Virtual reaction vessels and molecular simulations.',
-      icon: FlaskConical,
-      isNeoVision: true,
-      action: () => onOpenNeoVisionSection('lab')
-    },
-    {
-      id: 'neo_city',
-      category: 'neovision',
-      title: 'Study City Builder',
-      description: 'Construct sustainable city grids by earning academic study points.',
-      icon: Star,
-      isNeoVision: true,
-      action: () => onOpenNeoVisionSection('city')
-    },
-    {
-      id: 'neo_room',
-      category: 'neovision',
-      title: 'Dream Study Room',
-      description: 'Design and customize your personal virtual study environment.',
-      icon: Home,
-      isNeoVision: true,
-      action: () => onOpenNeoVisionSection('room')
-    },
-    {
-      id: 'neo_manga',
-      category: 'neovision',
-      title: 'Manga Generator',
-      description: 'Turn difficult history or science concepts into 4-panel educational comics.',
-      icon: BookOpen,
-      isNeoVision: true,
-      action: () => onOpenNeoVisionSection('manga')
-    },
-    {
-      id: 'neo_arena',
-      category: 'neovision',
-      title: 'Study Battle Arena',
-      description: 'Compete in rapid academic quiz bouts against friendly AI cadet bots.',
-      icon: Swords,
-      isNeoVision: true,
-      action: () => onOpenNeoVisionSection('arena')
-    },
-    {
-      id: 'neo_panic',
-      category: 'neovision',
-      title: 'Exam Panic Shield',
-      description: 'Calming breathing exercises and targeted emergency revision checklists.',
-      icon: ShieldAlert,
-      isNeoVision: true,
-      action: () => onOpenNeoVisionSection('panic')
     }
   ];
 
@@ -448,7 +366,7 @@ export default function StudyToolsPage({
               className={`bg-white border rounded-2xl p-4.5 hover:shadow-sm transition-all flex flex-col justify-between ${
                 isLocked 
                   ? 'border-slate-200/90 hover:border-indigo-300'
-                  : tool.isNeoVision ? 'border-indigo-200/90' : 'border-slate-200/90'
+                  : 'border-slate-200/90'
               }`}
             >
               <div>
@@ -456,9 +374,7 @@ export default function StudyToolsPage({
                   <div className={`w-9 h-9 rounded-xl flex items-center justify-center ${
                     isLocked
                       ? 'bg-slate-100 text-slate-500 border border-slate-200'
-                      : tool.isNeoVision 
-                        ? 'bg-indigo-50 text-indigo-600 border border-indigo-100' 
-                        : 'bg-slate-50 text-slate-700 border border-slate-200'
+                      : 'bg-slate-50 text-slate-700 border border-slate-200'
                   }`}>
                     <Icon size={18} />
                   </div>
@@ -466,11 +382,6 @@ export default function StudyToolsPage({
                     {tool.tag && (
                       <span className="text-[10px] font-mono font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
                         {tool.tag}
-                      </span>
-                    )}
-                    {tool.isNeoVision && (
-                      <span className="text-[10px] font-mono font-semibold text-indigo-600 bg-indigo-50 border border-indigo-100 px-1.5 py-0.5 rounded">
-                        NEOVISION
                       </span>
                     )}
                     {isLocked && (

@@ -29,11 +29,18 @@ import {
   FlaskConical,
   Plus,
   Clock,
-  MessageSquare
+  MessageSquare,
+  Mic,
+  Globe,
+  MessageCircle,
+  Activity,
+  CalendarClock
 } from 'lucide-react';
 import { EduTab } from './EduSidebar';
 import { PlanTier, PLANS, isNativeAndroidApp } from '../../lib/billing';
 import { GRADES } from '../../types';
+import { useTranslation } from '../../lib/i18n';
+import AvatarDisplay from '../common/AvatarDisplay';
 
 interface MobileDrawerNavProps {
   isOpen: boolean;
@@ -56,6 +63,9 @@ interface MobileDrawerNavProps {
   onOpenWidgets?: () => void;
   onNewChat?: () => void;
   onOpenChatHistory?: () => void;
+  onOpenVoiceTutor?: () => void;
+  onOpenHelpGuide?: () => void;
+  onOpenSupport?: () => void;
 }
 
 export default function MobileDrawerNav({
@@ -78,8 +88,12 @@ export default function MobileDrawerNav({
   onOpenLogin,
   onOpenWidgets,
   onNewChat,
-  onOpenChatHistory
+  onOpenChatHistory,
+  onOpenVoiceTutor,
+  onOpenHelpGuide,
+  onOpenSupport
 }: MobileDrawerNavProps) {
+  const { toggleLanguage, isFinnish } = useTranslation();
   if (!isOpen) return null;
 
   const isNativeAndroid = isNativeAndroidApp();
@@ -101,6 +115,8 @@ export default function MobileDrawerNav({
   const navItems: { id: EduTab; label: string; icon: React.ComponentType<{ size?: number; className?: string }> }[] = [
     { id: 'home', label: 'Home Dashboard', icon: Home },
     { id: 'ai_tutor', label: 'AI Tutor Chat', icon: Bot },
+    { id: 'neoplanner', label: 'NeoPlanner Study Planner', icon: CalendarClock },
+    { id: 'human_body', label: 'Human Body Explorer 3D', icon: Activity },
     { id: 'ar_lab', label: '3D Science Lab', icon: FlaskConical },
     { id: 'study_tools', label: 'All Features & Tools', icon: LayoutGrid },
     { id: 'subjects', label: 'My Subjects & Syllabi', icon: BookOpen },
@@ -110,7 +126,7 @@ export default function MobileDrawerNav({
     { id: 'stages', label: '4-Stage Testing System', icon: Award },
     { id: 'mission7', label: 'Mission 7 Championship', icon: Trophy },
     { id: 'library', label: 'Classics Reading Library', icon: Library },
-    { id: 'neovision_hub', label: 'NeoVision 3D Lab', icon: Box },
+    { id: 'career', label: 'Future Career Matcher', icon: Award },
     { id: 'progress', label: 'Progress & Mastery Analytics', icon: TrendingUp },
   ];
 
@@ -183,7 +199,9 @@ export default function MobileDrawerNav({
           ) : (
             <div className="p-3 bg-indigo-50/50 border-b border-indigo-100/60 flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <span className="text-xl select-none">{studentAvatar}</span>
+                <div className="w-8 h-8 rounded-full bg-indigo-100 flex items-center justify-center text-lg select-none overflow-hidden shrink-0">
+                  <AvatarDisplay avatar={studentAvatar} alt={studentName || 'Student'} imgClassName="w-full h-full object-cover" />
+                </div>
                 <div>
                   <div className="text-xs font-bold text-slate-800">{studentName}</div>
                   <div className="text-[10px] text-indigo-700 font-semibold font-mono">{academicXP} Study XP</div>
@@ -280,21 +298,85 @@ export default function MobileDrawerNav({
 
         {/* Footer Settings & Accessibility in Drawer */}
         <div className="p-3 border-t border-slate-200 bg-slate-50/50 space-y-2 pb-safe">
-          {/* Quick Font Size Switcher for Mobile Accessibility */}
-          <div className="flex items-center justify-between px-2 py-1.5 bg-white border border-slate-200 rounded-xl text-xs">
-            <div className="flex items-center gap-1.5 text-slate-600 font-medium">
-              <Type size={14} className="text-indigo-600" />
-              <span>Text Size</span>
-            </div>
+          {/* Quick Language & Text Size Accessibility Row */}
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={toggleLanguage}
+              className="flex items-center justify-between px-2.5 py-2 bg-white border border-slate-200 rounded-xl text-xs font-medium text-slate-700 hover:bg-indigo-50 cursor-pointer"
+              title="Switch Language"
+            >
+              <span className="flex items-center gap-1.5">
+                <Globe size={14} className="text-indigo-600" />
+                <span>Language</span>
+              </span>
+              <span className="font-mono text-[11px] font-bold text-indigo-700">
+                {isFinnish ? 'FI' : 'EN'}
+              </span>
+            </button>
             <button
               type="button"
               onClick={onCycleFontScale}
-              className="px-2 py-0.5 rounded bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-mono text-[11px] font-bold"
-              title="Click to toggle Normal, Large, or Extra Large text size"
+              className="flex items-center justify-between px-2.5 py-2 bg-white border border-slate-200 rounded-xl text-xs font-medium text-slate-700 hover:bg-indigo-50 cursor-pointer"
+              title="Toggle Text Size"
             >
-              {fontScale === 'standard' ? 'Normal' : fontScale === 'large' ? 'Large 🔍' : 'X-Large 🔎'}
+              <span className="flex items-center gap-1.5">
+                <Type size={14} className="text-indigo-600" />
+                <span>Size</span>
+              </span>
+              <span className="font-mono text-[11px] font-bold text-indigo-700">
+                {fontScale === 'standard' ? 'A' : fontScale === 'large' ? 'A+' : 'A++'}
+              </span>
             </button>
           </div>
+
+          {onOpenVoiceTutor && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenVoiceTutor();
+              }}
+              className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 text-left transition-colors cursor-pointer"
+            >
+              <span className="flex items-center gap-2">
+                <Mic size={15} />
+                <span>Real-Time Voice AI Tutor</span>
+              </span>
+              <ChevronRight size={14} />
+            </button>
+          )}
+
+          {onOpenHelpGuide && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenHelpGuide();
+              }}
+              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-slate-700 hover:bg-white text-left cursor-pointer"
+            >
+              <HelpCircle size={16} className="text-indigo-600" />
+              <span>How to Use & Shortcuts</span>
+            </button>
+          )}
+
+          {onOpenSupport && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenSupport();
+              }}
+              className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold text-indigo-700 bg-white hover:bg-indigo-50 border border-indigo-200/80 text-left transition-colors cursor-pointer"
+            >
+              <span className="flex items-center gap-2.5">
+                <MessageCircle size={16} className="text-indigo-600" />
+                <span>Live Support Chat</span>
+              </span>
+              <ChevronRight size={14} className="text-indigo-400" />
+            </button>
+          )}
 
           {/* Subscription Banner */}
           {isNativeAndroid ? (

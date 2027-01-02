@@ -396,7 +396,7 @@ export default function OpticHomeworkScanner({
 
     try {
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 15000);
+      const timeoutId = setTimeout(() => controller.abort(), 35000);
 
       const res = await fetch('/api/solver/ocr-check', {
         method: 'POST',
@@ -464,12 +464,12 @@ export default function OpticHomeworkScanner({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          question: editableQuestion.trim() || 'Solve the attached worksheet question step-by-step.',
+          questionText: editableQuestion.trim() || 'Solve the attached worksheet question step-by-step.',
           subject: detectedSubject,
           grade: selectedGrade,
           curriculumBoard,
           imageBase64: processed?.base64,
-          mimeType: processed?.mimeType
+          imageMimeType: processed?.mimeType
         })
       });
 

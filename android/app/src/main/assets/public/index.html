@@ -29,7 +29,7 @@
     </script>
 
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
     <title>NeoNova AI Study Studio</title>
     
     <!-- Primary Meta Annotations for Google Search Console -->
@@ -112,10 +112,61 @@
         }
       })();
     </script>
-    <script type="module" crossorigin src="/assets/index-DQVt75hO.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-DQepwEQP.css">
+    <script type="module" crossorigin src="/assets/index-Bf_rIWQW.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-DtJejJwO.css">
   </head>
   <body>
     <div id="root"></div>
+    <script src="//code.tidio.co/vhsuovacch2rxrmlr4cxxbj1eqxk05pv.js" async></script>
+    <script>
+      (function () {
+        function initNeoNovaTidio() {
+          if (!window.tidioChatApi) return;
+          try {
+            if (!window.__neoNovaPendingSupportOpen) {
+              window.tidioChatApi.hide();
+            }
+            window.tidioChatApi.on('open', function () {
+              document.documentElement.classList.add('tidio-support-open');
+            });
+            window.tidioChatApi.on('close', function () {
+              document.documentElement.classList.remove('tidio-support-open');
+              window.tidioChatApi.hide();
+            });
+            if (window.__neoNovaPendingSupportOpen) {
+              window.__neoNovaPendingSupportOpen = false;
+              document.documentElement.classList.add('tidio-support-open');
+              window.tidioChatApi.show();
+              window.tidioChatApi.open();
+            }
+          } catch (e) {}
+        }
+
+        window.openNeoNovaSupport = function () {
+          if (window.tidioChatApi) {
+            try {
+              document.documentElement.classList.add('tidio-support-open');
+              window.tidioChatApi.show();
+              window.tidioChatApi.open();
+              return true;
+            } catch (e) {}
+          }
+          window.__neoNovaPendingSupportOpen = true;
+          setTimeout(function () {
+            if (window.__neoNovaPendingSupportOpen && !window.tidioChatApi) {
+              window.__neoNovaPendingSupportOpen = false;
+              window.dispatchEvent(new CustomEvent('neonova_support_fallback'));
+            }
+          }, 1800);
+          return false;
+        };
+
+        if (window.tidioChatApi) {
+          window.tidioChatApi.on('ready', initNeoNovaTidio);
+        } else {
+          document.addEventListener('tidioChat-ready', initNeoNovaTidio);
+        }
+      })();
+    </script>
   </body>
 </html>

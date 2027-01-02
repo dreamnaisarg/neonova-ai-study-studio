@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   Check, 
   Minus, 
@@ -10,7 +10,9 @@ import {
   ExternalLink,
   Info,
   CheckCircle2,
-  AlertCircle
+  AlertCircle,
+  Clock,
+  Calendar
 } from 'lucide-react';
 import { 
   PlanTier, 
@@ -19,12 +21,17 @@ import {
   restorePlayPurchases, 
   getPlayStoreSubscriptionUrl,
   VerifiedSubscriptionState,
-  isNativeAndroidApp
+  isNativeAndroidApp,
+  getEffectivePlanPrice,
+  getNormalPlanPrice,
+  getNewYearSaleTimeRemaining,
+  formatSubscriptionRemaining
 } from '../../lib/billing';
 import PaymentCheckoutModal from './PaymentCheckoutModal';
 
 interface PlansPageProps {
   currentTier: PlanTier;
+  subscriptionState?: VerifiedSubscriptionState;
   onSubscriptionUpdated: (newState: VerifiedSubscriptionState) => void;
   onClose?: () => void;
   isGuest?: boolean;
@@ -33,6 +40,7 @@ interface PlansPageProps {
 
 export default function PlansPage({
   currentTier,
+  subscriptionState,
   onSubscriptionUpdated,
   onClose,
   isGuest = false,
@@ -42,6 +50,26 @@ export default function PlansPage({
   const [billingCycle, setBillingCycle] = useState<'monthly' | 'yearly'>('monthly');
   const [isProcessing, setIsProcessing] = useState(false);
   const [feedbackMessage, setFeedbackMessage] = useState<{ text: string; type: 'info' | 'error' | 'success' } | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const saleTimer = getNewYearSaleTimeRemaining(nowMs);
+  const isSaleActive = !isNativeAndroid && saleTimer.active;
+  const subSummary = formatSubscriptionRemaining(
+    subscriptionState || { tier: currentTier, status: currentTier === 'starter' ? 'none' : 'active' },
+    nowMs
+  );
+  const plusNormal = getNormalPlanPrice('plus', billingCycle);
+  const plusEffective = getEffectivePlanPrice('plus', billingCycle, nowMs);
+  const proNormal = getNormalPlanPrice('pro', billingCycle);
+  const proEffective = getEffectivePlanPrice('pro', billingCycle, nowMs);
+  const cycleSuffix = billingCycle === 'monthly' ? '/month' : '/year';
 
   // Checkout Modal State
   const [isCheckoutOpen, setIsCheckoutOpen] = useState<boolean>(false);
@@ -153,6 +181,88 @@ export default function PlansPage({
         )}
       </div>
 
+      {/* NEW YEAR 2027 50% OFF SALE BANNER (auto-hides on Jan 10, 2027 UTC) */}
+      {isSaleActive && (
+        <section className="rounded-2xl bg-gradient-to-r from-cyan-600 via-blue-600 to-violet-600 text-white p-5 sm:p-6 shadow-md flex flex-col md:flex-row items-center justify-between gap-4">
+          <div className="space-y-1 text-center md:text-left">
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/20 text-[11px] font-bold uppercase tracking-wider">
+              <Sparkles size={12} />
+              <span>Limited Time • New Year 2027 Sale</span>
+            </div>
+            <h2 className="text-xl sm:text-2xl font-extrabold tracking-tight">
+              50% Off All Subscriptions!
+            </h2>
+            <p className="text-xs sm:text-sm text-cyan-50">
+              All NeoNova Plus &amp; Pro plans are half price until <strong>January 10, 2027</strong>. Prices automatically return to normal when the timer ends.
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0" aria-label="New Year 2027 sale countdown timer">
+            {[
+              { value: saleTimer.days, label: 'Days' },
+              { value: saleTimer.hours, label: 'Hours' },
+              { value: saleTimer.minutes, label: 'Mins' },
+              { value: saleTimer.seconds, label: 'Secs' }
+            ].map((unit) => (
+              <div
+                key={unit.label}
+                className="min-w-[54px] sm:min-w-[60px] bg-white text-slate-900 rounded-xl px-2.5 py-2 text-center shadow-xs"
+              >
+                <div className="text-lg sm:text-xl font-black tabular-nums leading-none">
+                  {String(unit.value).padStart(2, '0')}
+                </div>
+                <div className="text-[9px] font-bold uppercase tracking-wider text-slate-500 mt-1">
+                  {unit.label}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* CURRENT SUBSCRIPTION TIME REMAINING CARD */}
+      <section className={`rounded-2xl border p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+        subSummary.statusKind === 'expired'
+          ? 'bg-rose-50/70 border-rose-200'
+          : subSummary.statusKind === 'active' || subSummary.statusKind === 'lifetime'
+            ? 'bg-emerald-50/60 border-emerald-200'
+            : 'bg-slate-50 border-slate-200'
+      }`}>
+        <div className="flex items-start sm:items-center gap-3">
+          <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border ${
+            subSummary.statusKind === 'expired'
+              ? 'bg-rose-100 text-rose-700 border-rose-200'
+              : subSummary.statusKind === 'active' || subSummary.statusKind === 'lifetime'
+                ? 'bg-emerald-100 text-emerald-700 border-emerald-200'
+                : 'bg-white text-slate-600 border-slate-200'
+          }`}>
+            <Clock size={18} />
+          </div>
+          <div>
+            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+              Your Current Subscription
+            </div>
+            <div className="text-sm font-extrabold text-slate-900">
+              {subSummary.title}
+            </div>
+            <p className={`text-xs font-semibold mt-0.5 ${
+              subSummary.statusKind === 'expired'
+                ? 'text-rose-700'
+                : subSummary.statusKind === 'active' || subSummary.statusKind === 'lifetime'
+                  ? 'text-emerald-700'
+                  : 'text-slate-600'
+            }`}>
+              {subSummary.remainingText}
+            </p>
+          </div>
+        </div>
+        {subSummary.expiryDateText && (
+          <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700 shrink-0">
+            <Calendar size={13} className="text-blue-600" />
+            <span>Valid until {subSummary.expiryDateText}</span>
+          </div>
+        )}
+      </section>
+
       {/* Feedback Alert Banner */}
       {feedbackMessage && (
         <div className={`p-4 rounded-xl text-xs flex items-start gap-2.5 max-w-2xl mx-auto ${
@@ -246,10 +356,20 @@ export default function PlansPage({
               )}
             </div>
             <div>
-              <div className="flex items-baseline gap-1">
+              <div className="flex items-baseline gap-2 flex-wrap">
                 <span className="text-3xl font-extrabold text-slate-900 tracking-tight">
-                  {isNativeAndroid ? 'FREE' : (billingCycle === 'monthly' ? PLANS.plus.priceMonthly : PLANS.plus.priceYearly)}
+                  {isNativeAndroid ? 'FREE' : `₹${plusEffective.toLocaleString('en-IN')}${cycleSuffix}`}
                 </span>
+                {isSaleActive && (
+                  <>
+                    <span className="text-sm font-semibold text-slate-400 line-through">
+                      ₹{plusNormal.toLocaleString('en-IN')}{cycleSuffix}
+                    </span>
+                    <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-cyan-50 text-cyan-700 border border-cyan-200">
+                      50% OFF
+                    </span>
+                  </>
+                )}
               </div>
               <p className="text-xs text-slate-500 mt-1">
                 Higher AI capacity, scientific 3D models, and memory revision
@@ -305,10 +425,20 @@ export default function PlansPage({
               )}
             </div>
             <div>
-              <div className="flex items-baseline gap-1">
+              <div className="flex items-baseline gap-2 flex-wrap">
                 <span className="text-3xl font-extrabold text-slate-900 tracking-tight">
-                  {isNativeAndroid ? 'FREE' : (billingCycle === 'monthly' ? PLANS.pro.priceMonthly : PLANS.pro.priceYearly)}
+                  {isNativeAndroid ? 'FREE' : `₹${proEffective.toLocaleString('en-IN')}${cycleSuffix}`}
                 </span>
+                {isSaleActive && (
+                  <>
+                    <span className="text-sm font-semibold text-slate-400 line-through">
+                      ₹{proNormal.toLocaleString('en-IN')}{cycleSuffix}
+                    </span>
+                    <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-violet-50 text-violet-700 border border-violet-200">
+                      50% OFF
+                    </span>
+                  </>
+                )}
               </div>
               <p className="text-xs text-slate-500 mt-1">
                 The complete NeoNova academic experience with full spatial labs

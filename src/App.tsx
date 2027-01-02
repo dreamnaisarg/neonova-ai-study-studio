@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, Suspense } from 'react';
 import { 
   EduTab, 
   default as EduSidebar 
@@ -18,12 +18,10 @@ import SettingsPage from './components/education/SettingsPage';
 import PlansPage from './components/education/PlansPage';
 import ProfileView from './components/education/ProfileView';
 import PracticeQuiz from './components/scifi/PracticeQuiz';
-import DailyHub from './components/DailyHub';
 import MemoryBooster from './components/MemoryBooster';
 import NotesSummarizer from './components/scifi/NotesSummarizer';
 import FutureCareerMatch from './components/FutureCareerMatch';
 import FormulaRoom from './components/scifi/FormulaRoom';
-import NeoVisionHub from './components/education/NeoVisionHub';
 import DrawingCanvas from './components/DrawingCanvas';
 import OpticHomeworkScanner from './components/scifi/OpticHomeworkScanner';
 import HelpMeUnderstandModal from './components/HelpMeUnderstandModal';
@@ -39,15 +37,24 @@ import MobileDrawerNav from './components/education/MobileDrawerNav';
 import AccessibilityHelpModal from './components/education/AccessibilityHelpModal';
 import AdminPaymentPortalModal from './components/education/AdminPaymentPortalModal';
 import NeoNovaAuthScreen, { AuthenticatedUser } from './components/auth/NeoNovaAuthScreen';
+import WelcomeSignInPrompt from './components/auth/WelcomeSignInPrompt';
 import AIHomeworkSolverView from './components/homework/AIHomeworkSolverView';
 import AdaptivePracticeView from './components/education/AdaptivePracticeView';
 import MistakesDashboard from './components/education/MistakesDashboard';
 import RealtimeVoiceModal from './components/voice/RealtimeVoiceModal';
-import ThreeDModelGenerator from './components/education/ThreeDModelGenerator';
 import StudyAlertsPage from './components/education/StudyAlertsPage';
+import {
+  consumePendingDeepLink,
+  isNativeAndroidPlatform,
+  subscribeNativeDeepLinks,
+  syncNativeWidgets
+} from './lib/nativeBridge';
 import ARViewMode from './components/education/ARViewMode';
 import ARScienceLabView from './components/education/ARScienceLabView';
 import ThreeDScienceLabView from './components/education/ThreeDScienceLabView';
+
+const HumanBodyExplorerView = React.lazy(() => import('./components/education/HumanBodyExplorerView'));
+const NeoPlannerView = React.lazy(() => import('./components/planner/NeoPlannerView'));
 import NaturalVoiceSettingsModal from './components/voice/NaturalVoiceSettingsModal';
 import HomeScreenWidgetsHub from './components/widgets/HomeScreenWidgetsHub';
 import ReportContentModal, { ReportItemDetails } from './components/common/ReportContentModal';
@@ -61,6 +68,13 @@ import {
   SUBJECTS, 
   GRADES 
 } from './types';
+import {
+  auth,
+  getUserProfileFromFirestore,
+  sanitizeAvatarValue,
+  syncUserProfileToFirestore
+} from './lib/firebase';
+import { signOut } from 'firebase/auth';
 import { 
   PlanTier, 
   getCurrentSubscriptionState, 
@@ -77,6 +91,11 @@ import {
   getAcademicXP, 
   addAcademicXP 
 } from './lib/progressStorage';
+import {
+  initializeAdMob,
+  showAdMobBanner,
+  hideAdMobBanner
+} from './lib/admob';
 
 const NOTEBOOKS_KEY = 'neonova_student_notebooks_v3';
 const PROFILE_KEY = 'neonova_student_profile_v2';
@@ -143,44 +162,40 @@ export default function App() {
   const [isPrivacyRoute, setIsPrivacyRoute] = useState<boolean>(false);
   const [isDeleteAccountRoute, setIsDeleteAccountRoute] = useState<boolean>(false);
 
+  const readSavedProfileField = <K extends 'studentName' | 'avatar' | 'grade' | 'preferredSubjects'>(
+    key: K
+  ): any => {
+    try {
+      const profileRaw = localStorage.getItem(PROFILE_KEY);
+      if (profileRaw) {
+        const parsedProfile = JSON.parse(profileRaw);
+        if (parsedProfile && parsedProfile[key] !== undefined && parsedProfile[key] !== '') {
+          return parsedProfile[key];
+        }
+      }
+      const userRaw = localStorage.getItem('neonova_auth_user') || localStorage.getItem('neonova_installed_profile');
+      if (userRaw) {
+        const parsedUser = JSON.parse(userRaw);
+        const mappedKey = key === 'avatar' ? 'studentAvatar' : key;
+        if (parsedUser && parsedUser[mappedKey] !== undefined && parsedUser[mappedKey] !== '') {
+          return parsedUser[mappedKey];
+        }
+      }
+    } catch {}
+    return undefined;
+  };
+
   // Student Profile State
-  const [studentName, setStudentName] = useState<string>(() => {
-    try {
-      const saved = localStorage.getItem('neonova_auth_user') || localStorage.getItem('neonova_installed_profile');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed.studentName) return parsed.studentName;
-      }
-    } catch {}
-    return 'Alex';
-  });
-  const [studentAvatar, setStudentAvatar] = useState<string>(() => {
-    try {
-      const saved = localStorage.getItem('neonova_auth_user') || localStorage.getItem('neonova_installed_profile');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed.studentAvatar) return parsed.studentAvatar;
-      }
-    } catch {}
-    return '🎓';
-  });
-  const [currentGrade, setCurrentGrade] = useState<string>(() => {
-    try {
-      const saved = localStorage.getItem('neonova_auth_user') || localStorage.getItem('neonova_installed_profile');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed.grade) return parsed.grade;
-      }
-    } catch {}
-    return 'Grade 8';
-  });
+  const [studentName, setStudentName] = useState<string>(() => readSavedProfileField('studentName') || 'Alex');
+  const [studentAvatar, setStudentAvatar] = useState<string>(() => sanitizeAvatarValue(readSavedProfileField('avatar') || '🎓'));
+  const [currentGrade, setCurrentGrade] = useState<string>(() => readSavedProfileField('grade') || 'Grade 8');
   const [currentSubject, setCurrentSubject] = useState<string>('Mathematics');
-  const [preferredSubjects, setPreferredSubjects] = useState<string[]>([
-    'Mathematics',
-    'General Science',
-    'Physics',
-    'Computer Science'
-  ]);
+  const [preferredSubjects, setPreferredSubjects] = useState<string[]>(() => {
+    const saved = readSavedProfileField('preferredSubjects');
+    return Array.isArray(saved) && saved.length > 0
+      ? saved
+      : ['Mathematics', 'General Science', 'Physics', 'Computer Science'];
+  });
   const [academicXP, setAcademicXP] = useState<number>(() => getAcademicXP());
   const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
     return localStorage.getItem(DARK_MODE_KEY) === 'true';
@@ -219,6 +234,13 @@ export default function App() {
 
   // Auth Modal State for Guest Login & Subscription Checkout
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+  const [welcomeSignInDismissed, setWelcomeSignInDismissed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('neonova_welcome_signin_dismissed') === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [authPromptMessage, setAuthPromptMessage] = useState<string | undefined>(undefined);
   const [pendingCheckout, setPendingCheckout] = useState<{
     tier: 'plus' | 'pro';
@@ -310,7 +332,6 @@ export default function App() {
   // Context for Quiz / Stages launched from Subjects or other tools
   const [stageContext, setStageContext] = useState<{ subject: string; topic?: string } | null>(null);
   const [quizContext, setQuizContext] = useState<{ subject: string; topic?: string } | null>(null);
-  const [neoVisionSection, setNeoVisionSection] = useState<string | null>(null);
 
   // Homework Helper Notebooks State
   const [notebooks, setNotebooks] = useState<Notebook[]>(() => {
@@ -337,6 +358,81 @@ export default function App() {
   const [isDictating, setIsDictating] = useState<boolean>(false);
   const [currentNarratingId, setCurrentNarratingId] = useState<string | null>(null);
   const speechRecognitionRef = useRef<any>(null);
+  const [isMobileKeyboardOpen, setIsMobileKeyboardOpen] = useState(false);
+
+  // Open Tidio live support chat from non-blocking menu/header/sidebar triggers
+  const handleOpenSupport = () => {
+    if (typeof (window as any).openNeoNovaSupport === 'function') {
+      (window as any).openNeoNovaSupport();
+    } else {
+      setIsHelpGuideOpen(true);
+    }
+  };
+
+  useEffect(() => {
+    const onSupportFallback = () => setIsHelpGuideOpen(true);
+    window.addEventListener('neonova_support_fallback', onSupportFallback);
+    return () => window.removeEventListener('neonova_support_fallback', onSupportFallback);
+  }, []);
+
+  // Detect mobile soft keyboard or focused text inputs so bottom nav auto-hides for spacious chat typing
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    let blurTimer: ReturnType<typeof setTimeout> | null = null;
+    const initialHeight = window.visualViewport?.height || window.innerHeight;
+
+    const isTextEntryEl = (el: EventTarget | null) => {
+      if (!(el instanceof HTMLElement)) return false;
+      const tag = el.tagName;
+      if (tag === 'TEXTAREA') return true;
+      if (tag === 'INPUT') {
+        const type = ((el as HTMLInputElement).type || 'text').toLowerCase();
+        return !['checkbox', 'radio', 'button', 'submit', 'file', 'range', 'color'].includes(type);
+      }
+      return el.isContentEditable;
+    };
+
+    const handleFocusIn = (e: FocusEvent) => {
+      if (window.innerWidth >= 768) return;
+      if (isTextEntryEl(e.target)) {
+        if (blurTimer) clearTimeout(blurTimer);
+        setIsMobileKeyboardOpen(true);
+      }
+    };
+
+    const handleFocusOut = () => {
+      if (blurTimer) clearTimeout(blurTimer);
+      blurTimer = setTimeout(() => {
+        const active = document.activeElement;
+        if (!isTextEntryEl(active)) {
+          setIsMobileKeyboardOpen(false);
+        }
+      }, 120);
+    };
+
+    const handleViewportResize = () => {
+      if (window.innerWidth >= 768) {
+        setIsMobileKeyboardOpen(false);
+        return;
+      }
+      const vvHeight = window.visualViewport?.height || window.innerHeight;
+      if (initialHeight - vvHeight > 110) {
+        setIsMobileKeyboardOpen(true);
+      } else if (!isTextEntryEl(document.activeElement)) {
+        setIsMobileKeyboardOpen(false);
+      }
+    };
+
+    document.addEventListener('focusin', handleFocusIn);
+    document.addEventListener('focusout', handleFocusOut);
+    window.visualViewport?.addEventListener('resize', handleViewportResize);
+    return () => {
+      if (blurTimer) clearTimeout(blurTimer);
+      document.removeEventListener('focusin', handleFocusIn);
+      document.removeEventListener('focusout', handleFocusOut);
+      window.visualViewport?.removeEventListener('resize', handleViewportResize);
+    };
+  }, []);
 
   // Verify and auto-re-sync persistent authentication session on mount
   useEffect(() => {
@@ -367,11 +463,71 @@ export default function App() {
 
       // If local user exists, keep user logged in immediately! Never lock them out.
       if (localUser) {
-        setCurrentUser(localUser);
-        if (localUser.studentName) setStudentName(localUser.studentName);
-        if (localUser.studentAvatar) setStudentAvatar(localUser.studentAvatar);
-        if (localUser.grade) setCurrentGrade(localUser.grade);
+        const safeLocalAvatar = sanitizeAvatarValue(localUser.studentAvatar);
+        const normalizedLocal: AuthenticatedUser = { ...localUser, studentAvatar: safeLocalAvatar };
+        setCurrentUser(normalizedLocal);
+        if (normalizedLocal.studentName) setStudentName(normalizedLocal.studentName);
+        if (safeLocalAvatar) setStudentAvatar(safeLocalAvatar);
+        if (normalizedLocal.grade) setCurrentGrade(normalizedLocal.grade);
+        if (Array.isArray(normalizedLocal.preferredSubjects) && normalizedLocal.preferredSubjects.length > 0) {
+          setPreferredSubjects(normalizedLocal.preferredSubjects);
+        }
       }
+
+      // Helper to merge authoritative remote profile (server / Firestore) cleanly
+      const applyMergedUser = (incoming: AuthenticatedUser) => {
+        const isComplimentary = isComplimentaryProEmail(incoming.email);
+        const safeAvatar = sanitizeAvatarValue(incoming.studentAvatar);
+        const merged: AuthenticatedUser = isComplimentary
+          ? {
+              ...incoming,
+              studentAvatar: safeAvatar,
+              planTier: 'pro',
+              billingCycle: 'yearly',
+              subscriptionExpires: COMPLIMENTARY_PRO_EXPIRY,
+              subscriptionStatus: 'active'
+            }
+          : {
+              ...incoming,
+              studentAvatar: safeAvatar,
+              billingCycle: incoming.billingCycle || localUser?.billingCycle || 'monthly'
+            };
+
+        if (isComplimentary) {
+          saveLocalSubscription(createComplimentaryProState(merged.studentName || merged.username));
+        } else if (merged.planTier === 'plus' || merged.planTier === 'pro') {
+          if (merged.subscriptionStatus === 'active') {
+            saveActiveSubscriptionPlan(merged.planTier, merged.billingCycle || 'monthly', merged.studentName || merged.username);
+          } else {
+            clearSubscription();
+          }
+        } else {
+          clearSubscription();
+        }
+
+        setCurrentUser(merged);
+        localStorage.setItem('neonova_auth_user', JSON.stringify(merged));
+        localStorage.setItem('neonova_installed_profile', JSON.stringify(merged));
+        localStorage.setItem(
+          PROFILE_KEY,
+          JSON.stringify({
+            studentName: merged.studentName || studentName,
+            grade: merged.grade || currentGrade,
+            avatar: safeAvatar,
+            preferredSubjects:
+              Array.isArray(merged.preferredSubjects) && merged.preferredSubjects.length > 0
+                ? merged.preferredSubjects
+                : preferredSubjects
+          })
+        );
+        if (merged.studentName) setStudentName(merged.studentName);
+        if (safeAvatar) setStudentAvatar(safeAvatar);
+        if (merged.grade) setCurrentGrade(merged.grade);
+        if (Array.isArray(merged.preferredSubjects) && merged.preferredSubjects.length > 0) {
+          setPreferredSubjects(merged.preferredSubjects);
+        }
+        setSubscriptionState(getCurrentSubscriptionState());
+      };
 
       try {
         const res = await fetch('/api/auth/me', {
@@ -386,51 +542,45 @@ export default function App() {
         if (res.ok) {
           const data = await res.json();
           if (data.user) {
-            const isComplimentary = isComplimentaryProEmail(data.user.email);
-            const merged: AuthenticatedUser = isComplimentary
-              ? {
-                  ...data.user,
-                  planTier: 'pro',
-                  billingCycle: 'yearly',
-                  subscriptionExpires: COMPLIMENTARY_PRO_EXPIRY,
-                  subscriptionStatus: 'active'
+            let nextUser: AuthenticatedUser = data.user;
+            // Also restore latest saved profile from Firestore if signed into Firebase
+            if (auth.currentUser) {
+              try {
+                const fsProfile = await getUserProfileFromFirestore(auth.currentUser.uid);
+                if (fsProfile) {
+                  nextUser = {
+                    ...nextUser,
+                    studentName: fsProfile.displayName || nextUser.studentName,
+                    grade: fsProfile.grade || nextUser.grade,
+                    studentAvatar: sanitizeAvatarValue(fsProfile.avatar || nextUser.studentAvatar),
+                    preferredSubjects:
+                      Array.isArray(fsProfile.preferredSubjects) && fsProfile.preferredSubjects.length > 0
+                        ? fsProfile.preferredSubjects
+                        : nextUser.preferredSubjects
+                  };
                 }
-              : {
-                  ...data.user,
-                  billingCycle: data.user.billingCycle || localUser?.billingCycle || 'monthly'
-                };
-
-            if (isComplimentary) {
-              saveLocalSubscription(createComplimentaryProState(merged.studentName || merged.username));
-            } else if (merged.planTier === 'plus' || merged.planTier === 'pro') {
-              if (merged.subscriptionStatus === 'active') {
-                saveActiveSubscriptionPlan(merged.planTier, merged.billingCycle || 'monthly', merged.studentName || merged.username);
-              } else {
-                clearSubscription();
-              }
-            } else {
-              clearSubscription();
+              } catch {}
             }
-
-            setCurrentUser(merged);
-            localStorage.setItem('neonova_auth_user', JSON.stringify(merged));
-            localStorage.setItem('neonova_installed_profile', JSON.stringify(merged));
-            if (merged.studentName) setStudentName(merged.studentName);
-            if (merged.studentAvatar) setStudentAvatar(merged.studentAvatar);
-            if (merged.grade) setCurrentGrade(merged.grade);
-            
-            // Re-sync subscription entitlement
-            setSubscriptionState(getCurrentSubscriptionState());
+            applyMergedUser(nextUser);
           }
         } else {
-          // If server didn't find token (e.g. server restarted or container reset),
-          // DO NOT delete user account! Re-sync with server:
+          // If server didn't find token (e.g. rotated Firebase ID token or container reset),
+          // heal session via Firebase ID token first, otherwise fall back to existing sync-session.
           if (localUser) {
             try {
+              let healToken = token || '';
+              if (auth.currentUser) {
+                try {
+                  healToken = await auth.currentUser.getIdToken(true);
+                } catch {}
+              }
               const syncRes = await fetch('/api/auth/sync-session', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ user: localUser, token })
+                headers: {
+                  'Content-Type': 'application/json',
+                  ...(healToken ? { Authorization: `Bearer ${healToken}` } : {})
+                },
+                body: JSON.stringify({ user: localUser, token: healToken })
               });
               if (syncRes.ok) {
                 const syncData = await syncRes.json();
@@ -438,10 +588,7 @@ export default function App() {
                   localStorage.setItem('neonova_auth_token', syncData.token);
                 }
                 if (syncData.user) {
-                  setCurrentUser(syncData.user);
-                  localStorage.setItem('neonova_auth_user', JSON.stringify(syncData.user));
-                  localStorage.setItem('neonova_installed_profile', JSON.stringify(syncData.user));
-                  setSubscriptionState(getCurrentSubscriptionState());
+                  applyMergedUser(syncData.user);
                 }
               }
             } catch {}
@@ -479,23 +626,42 @@ export default function App() {
 
   const handleAuthSuccess = (user: AuthenticatedUser, token: string) => {
     const isComplimentary = isComplimentaryProEmail(user.email);
+    const safeAvatar = sanitizeAvatarValue(user.studentAvatar);
     const normalizedUser: AuthenticatedUser = isComplimentary
       ? {
           ...user,
+          studentAvatar: safeAvatar,
           planTier: 'pro',
           billingCycle: 'yearly',
           subscriptionExpires: COMPLIMENTARY_PRO_EXPIRY,
           subscriptionStatus: 'active'
         }
-      : user;
+      : { ...user, studentAvatar: safeAvatar };
+
+    const resolvedSubjects =
+      Array.isArray(normalizedUser.preferredSubjects) && normalizedUser.preferredSubjects.length > 0
+        ? normalizedUser.preferredSubjects
+        : preferredSubjects;
 
     setCurrentUser(normalizedUser);
     localStorage.setItem('neonova_auth_token', token);
     localStorage.setItem('neonova_auth_user', JSON.stringify(normalizedUser));
     localStorage.setItem('neonova_installed_profile', JSON.stringify(normalizedUser));
+    localStorage.setItem(
+      PROFILE_KEY,
+      JSON.stringify({
+        studentName: normalizedUser.studentName || studentName,
+        grade: normalizedUser.grade || currentGrade,
+        avatar: safeAvatar,
+        preferredSubjects: resolvedSubjects
+      })
+    );
     if (normalizedUser.studentName) setStudentName(normalizedUser.studentName);
-    if (normalizedUser.studentAvatar) setStudentAvatar(normalizedUser.studentAvatar);
+    if (safeAvatar) setStudentAvatar(safeAvatar);
     if (normalizedUser.grade) setCurrentGrade(normalizedUser.grade);
+    if (Array.isArray(normalizedUser.preferredSubjects) && normalizedUser.preferredSubjects.length > 0) {
+      setPreferredSubjects(normalizedUser.preferredSubjects);
+    }
     
     if (isComplimentary) {
       saveLocalSubscription(createComplimentaryProState(normalizedUser.studentName || normalizedUser.username));
@@ -531,13 +697,19 @@ export default function App() {
         });
       } catch {}
     }
+    try {
+      await signOut(auth);
+    } catch {}
     localStorage.removeItem('neonova_auth_token');
     localStorage.removeItem('neonova_auth_user');
     localStorage.removeItem('neonova_installed_profile');
+    localStorage.removeItem(PROFILE_KEY);
     localStorage.removeItem('NEONOVA_SUBSCRIPTION_VERIFIED_STATE');
     setCurrentUser(null);
     setSubscriptionState({ tier: 'starter', status: 'none' });
     setStudentName('Alex');
+    setStudentAvatar('🎓');
+    setCurrentGrade('Grade 8');
   };
 
   // URL Path & Hash routing listener for deep links (/privacy-policy, /delete-account, #privacy, #delete-account)
@@ -631,6 +803,74 @@ export default function App() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
+  // Native Android Widget Deep Links & Widget Data Sync
+  useEffect(() => {
+    if (!isNativeAndroidPlatform()) return;
+
+    const applyDeepLink = (rawRoute: string) => {
+      const route = rawRoute.trim().toLowerCase();
+      switch (route) {
+        case 'homework':
+          setActiveTab('homework');
+          break;
+        case 'jarvis':
+        case 'ai_tutor':
+          setActiveTab('ai_tutor');
+          break;
+        case 'quiz':
+          setActiveTab('quiz');
+          break;
+        case 'classic_hub':
+        case 'library':
+          setActiveTab('library');
+          break;
+        case 'neovision':
+        case 'ar_lab':
+          setActiveTab('ar_lab');
+          break;
+        case 'alerts':
+        case 'reminders':
+          setActiveTab('alerts');
+          break;
+        case 'neoplanner':
+        case 'planner':
+          setActiveTab('neoplanner');
+          break;
+        case 'daily_challenge':
+        case 'practice':
+          setActiveTab('practice');
+          break;
+        case 'plans':
+          setActiveTab('plans');
+          break;
+        case 'settings':
+          setActiveTab('settings');
+          break;
+        case 'human_body':
+          setActiveTab('human_body');
+          break;
+        default:
+          setActiveTab('home');
+          break;
+      }
+    };
+
+    consumePendingDeepLink().then(route => {
+      if (route) applyDeepLink(route);
+    }).catch(() => {});
+
+    const unsubscribe = subscribeNativeDeepLinks(applyDeepLink);
+
+    syncNativeWidgets({
+      dailyGoal: currentGrade ? `${currentGrade}: Complete 3 Study Tasks` : 'Complete 3 Study Tasks',
+      reminderTitle: studentName ? `${studentName}'s Study Session` : 'Daily Study Session',
+      reminderTime: '18:00',
+      reminderSubtitle: 'Tap to manage reminders'
+    }).catch(() => {});
+
+    return unsubscribe;
+  }, [currentGrade, studentName]);
+
   // Android System Hardware/Gesture Back Button Handling (Google Play Navigation Stability)
   useEffect(() => {
     let handle: { remove: () => Promise<void> } | null = null;
@@ -708,6 +948,49 @@ export default function App() {
     });
   };
 
+  // Native Android AdMob initialization & non-intrusive banner visibility management
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform() || !hasBooted) return;
+    const isChatTab =
+      activeTab === 'ai_tutor' || (activeTab === 'homework' && homeworkViewMode === 'chat');
+    const shouldHideBanner =
+      isChatTab ||
+      activeTab === 'human_body' ||
+      activeTab === 'three_d_lab' ||
+      isMobileKeyboardOpen ||
+      isScannerOpen ||
+      isARModalOpen ||
+      isDrawingCanvasOpen ||
+      isAuthModalOpen ||
+      (!currentUser && !welcomeSignInDismissed && !isVerifyingSession) ||
+      isPaymentCheckoutOpen ||
+      isPrivacyRoute ||
+      isDeleteAccountRoute;
+
+    if (shouldHideBanner) {
+      hideAdMobBanner();
+    } else {
+      initializeAdMob().then((ok) => {
+        if (ok) showAdMobBanner();
+      });
+    }
+  }, [
+    hasBooted,
+    activeTab,
+    homeworkViewMode,
+    isMobileKeyboardOpen,
+    isScannerOpen,
+    isARModalOpen,
+    isDrawingCanvasOpen,
+    isAuthModalOpen,
+    currentUser,
+    welcomeSignInDismissed,
+    isVerifyingSession,
+    isPaymentCheckoutOpen,
+    isPrivacyRoute,
+    isDeleteAccountRoute
+  ]);
+
   // Sync profile and handle PWA URL launch shortcuts on boot
   useEffect(() => {
     try {
@@ -751,42 +1034,109 @@ export default function App() {
     setAcademicXP(updated);
   };
 
-  // Profile save handler
-  const handleSaveProfile = (name: string, grade: string, avatar: string, subjects: string[]) => {
-    setStudentName(name);
-    setCurrentGrade(grade);
-    setStudentAvatar(avatar);
-    setPreferredSubjects(subjects);
+  // Unified profile persistence helper: updates React state, localStorage, backend server, and Firestore
+  const persistProfileChanges = (updates: {
+    studentName?: string;
+    grade?: string;
+    avatar?: string;
+    preferredSubjects?: string[];
+  }) => {
+    const nextName = (updates.studentName ?? studentName).trim() || studentName;
+    const nextGrade = (updates.grade ?? currentGrade).trim() || currentGrade;
+    const nextAvatar = sanitizeAvatarValue(updates.avatar ?? studentAvatar);
+    const nextSubjects = Array.isArray(updates.preferredSubjects) ? updates.preferredSubjects : preferredSubjects;
+
+    setStudentName(nextName);
+    setCurrentGrade(nextGrade);
+    setStudentAvatar(nextAvatar);
+    setPreferredSubjects(nextSubjects);
+
     try {
       localStorage.setItem(
         PROFILE_KEY,
-        JSON.stringify({ studentName: name, grade, avatar, preferredSubjects: subjects })
+        JSON.stringify({
+          studentName: nextName,
+          grade: nextGrade,
+          avatar: nextAvatar,
+          preferredSubjects: nextSubjects
+        })
       );
+
       if (currentUser) {
         const updatedUser: AuthenticatedUser = {
           ...currentUser,
-          studentName: name,
-          grade,
-          studentAvatar: avatar
+          studentName: nextName,
+          grade: nextGrade,
+          studentAvatar: nextAvatar,
+          preferredSubjects: nextSubjects
         };
         setCurrentUser(updatedUser);
         localStorage.setItem('neonova_auth_user', JSON.stringify(updatedUser));
         localStorage.setItem('neonova_installed_profile', JSON.stringify(updatedUser));
 
-        fetch('/api/auth/update-profile', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            userId: currentUser.id,
-            studentName: name,
-            studentAvatar: avatar,
-            grade
+        const authToken = localStorage.getItem('neonova_auth_token') || '';
+        if (authToken) {
+          fetch('/api/auth/update-profile', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${authToken}`
+            },
+            body: JSON.stringify({
+              token: authToken,
+              studentName: nextName,
+              studentAvatar: nextAvatar,
+              grade: nextGrade,
+              preferredSubjects: nextSubjects
+            })
           })
-        }).catch(() => {});
+            .then(async (res) => {
+              if (!res.ok) {
+                console.warn('Server profile sync failed:', res.status);
+              }
+            })
+            .catch((err) => console.warn('Server profile sync skipped:', err));
+        }
+
+        if (auth.currentUser) {
+          syncUserProfileToFirestore(auth.currentUser, {
+            studentName: nextName,
+            grade: nextGrade,
+            avatar: nextAvatar,
+            preferredSubjects: nextSubjects
+          }).catch((err) => console.warn('Firestore profile sync skipped:', err));
+        }
       }
     } catch (e) {
       console.warn('Failed to save profile', e);
     }
+  };
+
+  const handleGradeChange = (grade: string) => {
+    persistProfileChanges({ grade });
+  };
+
+  const handleUpdateStudentName = (name: string) => {
+    const clean = name.trim();
+    if (!clean) return;
+    persistProfileChanges({ studentName: clean });
+  };
+
+  const handleTogglePreferredSubject = (subName: string) => {
+    const next = preferredSubjects.includes(subName)
+      ? preferredSubjects.filter((s) => s !== subName)
+      : [...preferredSubjects, subName];
+    persistProfileChanges({ preferredSubjects: next });
+  };
+
+  // Profile save handler
+  const handleSaveProfile = (name: string, grade: string, avatar: string, subjects: string[]) => {
+    persistProfileChanges({
+      studentName: name,
+      grade,
+      avatar,
+      preferredSubjects: subjects
+    });
     setIsProfileModalOpen(false);
   };
 
@@ -837,13 +1187,25 @@ export default function App() {
   const handleSendMessage = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     const query = inputMessage.trim();
-    if (!query && !attachedImage) return;
+    if ((!query && !attachedImage) || isChatLoading) return;
 
-    let targetNb = notebooks.find(n => n.id === activeNotebookId);
+    let targetNb = notebooks.find(n => n.id === activeNotebookId) || notebooks[0];
+    let createdNotebook = false;
     if (!targetNb) {
-      handleCreateNotebook();
-      targetNb = notebooks[0];
+      targetNb = {
+        id: `nb-${Date.now()}`,
+        title: `${currentSubject} Session`,
+        subject: currentSubject,
+        grade: currentGrade,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        messages: []
+      };
+      createdNotebook = true;
     }
+
+    const targetNbId = targetNb.id;
+    const priorMessages = targetNb.messages || [];
 
     const userMsg: Message = {
       id: `msg-${Date.now()}`,
@@ -853,10 +1215,16 @@ export default function App() {
       image: attachedImage ? { mimeType: attachedImage.mimeType, data: attachedImage.data } : undefined
     };
 
-    const updatedMessages = [...(targetNb?.messages || []), userMsg];
-    setNotebooks(prev =>
-      prev.map(nb => (nb.id === targetNb?.id ? { ...nb, messages: updatedMessages } : nb))
-    );
+    const updatedMessages = [...priorMessages, userMsg];
+    if (createdNotebook) {
+      const nbWithMsg = { ...targetNb, messages: updatedMessages };
+      setNotebooks(prev => [nbWithMsg, ...prev]);
+      setActiveNotebookId(targetNbId);
+    } else {
+      setNotebooks(prev =>
+        prev.map(nb => (nb.id === targetNbId ? { ...nb, messages: updatedMessages } : nb))
+      );
+    }
 
     const sendingImage = attachedImage;
     setInputMessage('');
@@ -864,24 +1232,35 @@ export default function App() {
     setIsChatLoading(true);
     setApiError(null);
 
+    const abortController = new AbortController();
+    const abortTimeout = setTimeout(() => abortController.abort(), 45000);
+
     try {
+      const historyPayload = priorMessages.slice(-8).map(m => ({
+        role: m.role === 'model' ? 'model' : 'user',
+        content: m.content
+      }));
+
       const res = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: abortController.signal,
         body: JSON.stringify({
           message: query || 'Please solve and explain the homework problem in the attached image with clear steps.',
-          subject: targetNb?.subject || currentSubject,
-          grade: targetNb?.grade || currentGrade,
+          subject: targetNb.subject || currentSubject,
+          grade: targetNb.grade || currentGrade,
+          history: historyPayload,
           image: sendingImage
         })
       });
+      clearTimeout(abortTimeout);
 
-      if (!res.ok) {
-        throw new Error(`Server returned status ${res.status}`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.reply) {
+        throw new Error(data?.error || `Unable to generate answer (status ${res.status})`);
       }
 
-      const data = await res.json();
-      const reply = data.reply || "I've structured a breakdown for your homework. Feel free to ask any follow-up questions!";
+      const reply = data.reply;
 
       const modelMsg: Message = {
         id: `msg-${Date.now() + 1}`,
@@ -892,26 +1271,31 @@ export default function App() {
 
       setNotebooks(prev =>
         prev.map(nb =>
-          nb.id === targetNb?.id ? { ...nb, messages: [...updatedMessages, modelMsg] } : nb
+          nb.id === targetNbId ? { ...nb, messages: [...updatedMessages, modelMsg] } : nb
         )
       );
 
       adjustXP(15);
       addCompletedAssignment({
         title: query.slice(0, 32) || 'Homework Problem',
-        subject: targetNb?.subject || currentSubject,
-        grade: targetNb?.grade || currentGrade,
+        subject: targetNb.subject || currentSubject,
+        grade: targetNb.grade || currentGrade,
         type: 'homework_question',
         scorePercentage: 100,
         totalItems: 1,
         correctItems: 1,
         status: 'mastered',
-        topic: targetNb?.subject || currentSubject,
+        topic: targetNb.subject || currentSubject,
         xpAwarded: 15
       });
     } catch (err: any) {
+      clearTimeout(abortTimeout);
       console.error('Chat error:', err);
-      setApiError('Unable to generate answer. Please check your connection and retry.');
+      const friendlyMsg =
+        err?.name === 'AbortError'
+          ? 'NeoNova took too long to respond. Please try asking again.'
+          : (err?.message || 'Unable to generate answer. Please check your connection and retry.');
+      setApiError(friendlyMsg);
     } finally {
       setIsChatLoading(false);
     }
@@ -1069,6 +1453,9 @@ export default function App() {
     );
   }
 
+  const isMobileChatMode =
+    activeTab === 'ai_tutor' || (activeTab === 'homework' && homeworkViewMode === 'chat');
+
   return (
     <div className={`min-h-screen bg-slate-50 text-slate-800 flex font-sans antialiased ${isDarkMode ? 'dark' : ''}`}>
       {/* Sidebar Navigation */}
@@ -1088,14 +1475,19 @@ export default function App() {
         onOpenWidgets={() => setIsWidgetsHubOpen(true)}
         onNewChat={handleStartNewChat}
         onOpenChatHistory={handleOpenChatHistory}
+        onOpenSupport={handleOpenSupport}
       />
 
       {/* Main Content Area */}
-      <div className="flex-1 flex flex-col min-w-0 pb-20 md:pb-6 min-h-screen">
+      <div
+        className={`flex-1 flex flex-col min-w-0 ${
+          isMobileChatMode ? 'h-[100dvh] md:h-auto md:min-h-screen' : 'min-h-screen'
+        } ${isMobileKeyboardOpen ? 'pb-0' : 'pb-16'} md:pb-6`}
+      >
         {/* Top Header */}
         <EduHeader
           currentGrade={currentGrade}
-          onGradeChange={setCurrentGrade}
+          onGradeChange={handleGradeChange}
           currentSubject={currentSubject}
           onSubjectChange={setCurrentSubject}
           curriculumBoard={curriculumBoard}
@@ -1121,10 +1513,18 @@ export default function App() {
           onOpenLogin={() => handleOpenLogin()}
           onNewChat={handleStartNewChat}
           onOpenChatHistory={handleOpenChatHistory}
+          onOpenSupport={handleOpenSupport}
+          compactMobile={isMobileKeyboardOpen}
         />
 
         {/* Tab View Router */}
-        <main className="flex-1 px-3 sm:px-6 py-4 overflow-y-auto max-w-7xl mx-auto w-full">
+        <main
+          className={
+            isMobileChatMode
+              ? 'flex-1 min-h-0 flex flex-col px-1.5 py-1.5 sm:px-6 sm:py-4 max-w-7xl mx-auto w-full'
+              : 'flex-1 px-3 sm:px-6 py-4 overflow-y-auto max-w-7xl mx-auto w-full'
+          }
+        >
           {activeTab === 'home' && (
             <HomePage
               studentName={studentName}
@@ -1146,12 +1546,12 @@ export default function App() {
               onOpenStudyTool={(toolId) => {
                 if (toolId === 'drawing') setIsDrawingCanvasOpen(true);
                 else if (toolId === 'quiz') setActiveTab('quiz');
-                else if (toolId === 'daily') setActiveTab('daily');
                 else if (toolId === 'memory') setActiveTab('memory');
                 else if (toolId === 'notes') setActiveTab('notes');
                 else if (toolId === 'career') setActiveTab('career');
                 else if (toolId === 'alerts') setActiveTab('alerts');
-                else if (toolId === 'three_d_lab') setActiveTab('three_d_lab');
+                else if (toolId === 'neoplanner') setActiveTab('neoplanner');
+                else if (toolId === 'three_d_lab' || toolId === 'human_body') setActiveTab('human_body');
                 else if (toolId === 'animation_lab') setActiveTab('animation_lab');
                 else setActiveTab(toolId as EduTab);
               }}
@@ -1189,7 +1589,7 @@ export default function App() {
           {activeTab === 'stages' && (
             <StageSystemMain
               currentGrade={currentGrade}
-              onGradeChange={setCurrentGrade}
+              onGradeChange={handleGradeChange}
               initialSubject={stageContext?.subject || currentSubject}
               initialTopic={stageContext?.topic}
               academicXP={academicXP}
@@ -1295,11 +1695,11 @@ export default function App() {
               onLaunchTool={(toolId) => {
                 if (toolId === 'drawing') setIsDrawingCanvasOpen(true);
                 else if (toolId === 'quiz') setActiveTab('quiz');
-                else if (toolId === 'daily') setActiveTab('daily');
                 else if (toolId === 'memory') setActiveTab('memory');
                 else if (toolId === 'notes') setActiveTab('notes');
                 else if (toolId === 'career') setActiveTab('career');
                 else if (toolId === 'alerts') setActiveTab('alerts');
+                else if (toolId === 'neoplanner') setActiveTab('neoplanner');
                 else if (toolId === 'homework_chat') {
                   setHomeworkViewMode('chat');
                   setActiveTab('homework');
@@ -1308,13 +1708,9 @@ export default function App() {
                   setHomeworkViewMode('solver');
                   setActiveTab('homework');
                 }
-                else if (toolId === 'three_d_lab') setActiveTab('three_d_lab');
+                else if (toolId === 'three_d_lab' || toolId === 'human_body') setActiveTab('human_body');
                 else if (toolId === 'animation_lab') setActiveTab('animation_lab');
                 else setActiveTab(toolId as EduTab);
-              }}
-              onOpenNeoVisionSection={(section) => {
-                setNeoVisionSection(section);
-                setActiveTab('neovision_hub');
               }}
               currentTier={currentTier}
               onFeatureLocked={handleFeatureLocked}
@@ -1352,15 +1748,11 @@ export default function App() {
           {activeTab === 'settings' && (
             <SettingsPage
               currentGrade={currentGrade}
-              onGradeChange={setCurrentGrade}
+              onGradeChange={handleGradeChange}
               preferredSubjects={preferredSubjects}
-              onToggleSubject={(subName) => {
-                setPreferredSubjects(prev =>
-                  prev.includes(subName) ? prev.filter(s => s !== subName) : [...prev, subName]
-                );
-              }}
+              onToggleSubject={handleTogglePreferredSubject}
               studentName={studentName}
-              onUpdateName={setStudentName}
+              onUpdateName={handleUpdateStudentName}
               onOpenPrivacyPolicy={() => setIsPrivacyRoute(true)}
               onOpenDeleteAccount={() => setIsDeleteAccountRoute(true)}
               isDarkMode={isDarkMode}
@@ -1379,12 +1771,14 @@ export default function App() {
               onReplaySplash={() => setHasBooted(false)}
               isGuest={!currentUser}
               onOpenLogin={() => handleOpenLogin()}
+              onOpenSupport={handleOpenSupport}
             />
           )}
 
           {activeTab === 'plans' && (
             <PlansPage
               currentTier={currentTier}
+              subscriptionState={subscriptionState}
               onSubscriptionUpdated={handleSubscriptionUpdated}
               isGuest={!currentUser}
               onSelectPlan={handleSelectPlan}
@@ -1419,8 +1813,6 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'daily' && <DailyHub onNavigateTab={setActiveTab} />}
-
           {activeTab === 'memory' && (
             <MemoryBooster
               notebooks={notebooks}
@@ -1445,7 +1837,23 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'three_d_lab' && <ThreeDModelGenerator />}
+          {(activeTab === 'human_body' || activeTab === 'three_d_lab') && (
+            <Suspense
+              fallback={
+                <div className="flex-1 flex flex-col items-center justify-center bg-slate-50 p-6 min-h-[420px]">
+                  <div className="w-9 h-9 rounded-full border-2 border-slate-200 border-t-cyan-600 animate-spin mb-3" />
+                  <p className="text-xs font-semibold text-slate-600">Loading NeoNova Human Body Explorer...</p>
+                </div>
+              }
+            >
+              <HumanBodyExplorerView
+                currentGrade={currentGrade}
+                onGradeChange={handleGradeChange}
+                adjustXP={adjustXP}
+                onNavigateTab={setActiveTab}
+              />
+            </Suspense>
+          )}
 
           {activeTab === 'animation_lab' && <FormulaRoom />}
 
@@ -1458,17 +1866,19 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'neovision_hub' && (
-            <NeoVisionHub
-              initialSection={neoVisionSection}
-              onOpenDirectPlayground={() => setIsDrawingCanvasOpen(true)}
-              currentTier={currentTier}
-              onFeatureLocked={handleFeatureLocked}
-              academicXP={academicXP}
-              adjustXP={adjustXP}
-              currentGrade={currentGrade}
-              onNavigateTab={setActiveTab}
-            />
+          {activeTab === 'neoplanner' && (
+            <Suspense
+              fallback={
+                <div className="max-w-7xl mx-auto px-6 py-16 text-center text-sm text-slate-500">
+                  Loading NeoPlanner...
+                </div>
+              }
+            >
+              <NeoPlannerView
+                currentGrade={currentGrade}
+                userId={currentUser?.id || null}
+              />
+            </Suspense>
           )}
         </main>
       </div>
@@ -1483,6 +1893,7 @@ export default function App() {
         onOpenProfile={() => setIsProfileModalOpen(true)}
         onNewChat={handleStartNewChat}
         onOpenChatHistory={handleOpenChatHistory}
+        hidden={isMobileKeyboardOpen}
       />
 
       {/* Global Search Modal */}
@@ -1501,10 +1912,11 @@ export default function App() {
         onLaunchTool={(toolId) => {
           if (toolId === 'drawing') setIsDrawingCanvasOpen(true);
           else if (toolId === 'quiz') setActiveTab('quiz');
-          else if (toolId === 'daily') setActiveTab('daily');
           else if (toolId === 'memory') setActiveTab('memory');
           else if (toolId === 'notes') setActiveTab('notes');
           else if (toolId === 'career') setActiveTab('career');
+          else if (toolId === 'neoplanner') setActiveTab('neoplanner');
+          else if (toolId === 'three_d_lab' || toolId === 'human_body') setActiveTab('human_body');
           else setActiveTab(toolId as EduTab);
           setIsSearchOpen(false);
         }}
@@ -1543,7 +1955,7 @@ export default function App() {
           onClose={() => setIsARModalOpen(false)}
           onSwitchToStudio={() => {
             setIsARModalOpen(false);
-            setActiveTab('three_d_lab');
+            setActiveTab('human_body');
           }}
         />
       )}
@@ -1627,7 +2039,7 @@ export default function App() {
           window.scrollTo(0, 0);
         }}
         currentGrade={currentGrade}
-        onGradeChange={setCurrentGrade}
+        onGradeChange={handleGradeChange}
         academicXP={academicXP}
         currentTier={currentTier}
         studentName={studentName}
@@ -1642,6 +2054,9 @@ export default function App() {
         onOpenWidgets={() => setIsWidgetsHubOpen(true)}
         onNewChat={handleStartNewChat}
         onOpenChatHistory={handleOpenChatHistory}
+        onOpenVoiceTutor={() => setIsVoiceModalOpen(true)}
+        onOpenHelpGuide={() => setIsHelpGuideOpen(true)}
+        onOpenSupport={handleOpenSupport}
       />
 
       {/* How to Use & Accessibility Help Modal */}
@@ -1652,6 +2067,7 @@ export default function App() {
         onCycleFontScale={cycleFontScale}
         isHighLegibility={isHighLegibility}
         onToggleHighLegibility={() => setIsHighLegibility(prev => !prev)}
+        onOpenSupport={handleOpenSupport}
       />
 
       {/* Real-Time Natural Voice AI Tutor Modal */}
@@ -1678,12 +2094,12 @@ export default function App() {
       {/* Auth Modal (Guest Login / Signup / Subscription Checkout Gate) */}
       {isAuthModalOpen && (
         <div 
-          className="fixed inset-0 z-50 flex items-center justify-center p-0 sm:p-4 bg-slate-900/60 backdrop-blur-xs overflow-y-auto"
+          className="fixed inset-0 z-50 flex items-center justify-center p-0 md:p-4 bg-[#102421]/68 backdrop-blur-xs overflow-y-auto"
           role="dialog"
           aria-modal="true"
           aria-label="Sign In or Create Account"
         >
-          <div className="relative w-full max-w-lg min-h-screen sm:min-h-0 bg-white sm:rounded-2xl sm:shadow-2xl sm:border sm:border-slate-200 overflow-hidden my-auto animate-in fade-in zoom-in-95 duration-200">
+          <div className="relative w-full max-w-[1140px] min-h-[100dvh] md:min-h-0 md:max-h-[94vh] bg-[#edf2ec] md:rounded-3xl md:shadow-2xl md:border md:border-[#c6d6cd] overflow-x-hidden md:overflow-hidden my-auto animate-in fade-in zoom-in-95 duration-200">
             <NeoNovaAuthScreen
               onAuthSuccess={handleAuthSuccess}
               onClose={() => {
@@ -1697,6 +2113,32 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {/* First-Time Guest Sign-In Prompt */}
+      <WelcomeSignInPrompt
+        isOpen={
+          hasBooted &&
+          !isVerifyingSession &&
+          !currentUser &&
+          !welcomeSignInDismissed &&
+          !isAuthModalOpen &&
+          !isPrivacyRoute &&
+          !isDeleteAccountRoute
+        }
+        onSignIn={() => {
+          setWelcomeSignInDismissed(true);
+          try {
+            localStorage.setItem('neonova_welcome_signin_dismissed', 'true');
+          } catch {}
+          handleOpenLogin('Sign in to safely back up your progress and access NeoNova from any device.');
+        }}
+        onContinueAsGuest={() => {
+          setWelcomeSignInDismissed(true);
+          try {
+            localStorage.setItem('neonova_welcome_signin_dismissed', 'true');
+          } catch {}
+        }}
+      />
 
       {/* Google Play Content Safety & UGC Reporting Modal */}
       <ReportContentModal

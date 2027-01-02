@@ -104,21 +104,24 @@ export default function DeleteAccountPage({
           }
         } catch {}
 
-        // Trigger real server deletion if user had any session or account
-        try {
-          await fetch('/api/delete-account-request', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              userId: storedUserId || undefined,
-              email: storedEmail || requestEmail.trim() || undefined,
-              nickname: storedUsername || requestNickname.trim() || undefined,
-              token: storedToken || undefined,
-              reason: 'User initiated full account & data deletion',
-              timestamp: new Date().toISOString()
-            })
-          });
-        } catch {}
+        // Trigger real server deletion if user has an authenticated session token
+        if (storedToken) {
+          try {
+            await fetch('/api/delete-account-request', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${storedToken}`
+              },
+              body: JSON.stringify({
+                userId: storedUserId || undefined,
+                token: storedToken,
+                reason: 'User initiated full account & data deletion',
+                timestamp: new Date().toISOString()
+              })
+            });
+          } catch {}
+        }
 
         // Attempt optional Firebase/SQL user erasure if signed in via Firebase
         try {
@@ -184,12 +187,21 @@ export default function DeleteAccountPage({
         }
       }
 
+      if (!storedToken) {
+        setIsSubmitting(false);
+        setErrorMessage('For your security, please sign in to your account before requesting permanent server account deletion.');
+        return;
+      }
+
       const res = await fetch('/api/delete-account-request', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${storedToken}`
+        },
         body: JSON.stringify({
           userId: storedUserId || undefined,
-          token: storedToken || undefined,
+          token: storedToken,
           email: requestEmail.trim(),
           nickname: requestNickname.trim(),
           reason: requestReason,
@@ -197,6 +209,11 @@ export default function DeleteAccountPage({
         })
       });
       const data = await res.json();
+      if (!res.ok || !data.success) {
+        setIsSubmitting(false);
+        setErrorMessage(data?.error || 'Could not verify your session to delete this account. Please sign in and try again.');
+        return;
+      }
       if (typeof window !== 'undefined') {
         localStorage.removeItem('neonova_auth_token');
         localStorage.removeItem('neonova_auth_user');
@@ -284,8 +301,8 @@ export default function DeleteAccountPage({
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3 border-t border-slate-100 text-xs">
               <div className="bg-slate-50 p-3 rounded-xl border border-slate-200/80">
-                <span className="text-[10px] text-slate-500 block uppercase font-medium">App Identifier</span>
-                <strong className="text-indigo-700 font-mono text-xs break-all">com.firstlightstudios.neonova</strong>
+                <span className="text-[10px] text-slate-500 block uppercase font-medium">App Name</span>
+                <strong className="text-slate-900 font-semibold">NeoNova</strong>
               </div>
               <div className="bg-slate-50 p-3 rounded-xl border border-slate-200/80">
                 <span className="text-[10px] text-slate-500 block uppercase font-medium">Turnaround Time</span>
@@ -295,39 +312,6 @@ export default function DeleteAccountPage({
                 <span className="text-[10px] text-slate-500 block uppercase font-medium">Support Contact</span>
                 <a href="mailto:dreamnaisarg@gmail.com" className="text-indigo-600 hover:underline break-all font-medium">dreamnaisarg@gmail.com</a>
               </div>
-            </div>
-
-            {/* Public Live URL */}
-            <div className="mt-4 pt-4 border-t border-slate-100 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-rose-50/60 border border-rose-200 p-3.5 rounded-xl">
-              <div className="flex items-center gap-2.5 overflow-hidden">
-                <Globe size={18} className="text-rose-600 shrink-0" />
-                <div className="overflow-hidden">
-                  <span className="text-[11px] uppercase text-rose-900 font-bold block">
-                    Public Web URL (For Google Play Account Deletion Requirement):
-                  </span>
-                  <code className="text-xs font-mono font-bold text-slate-900 truncate block select-all mt-0.5">
-                    {fullDeleteUrl}
-                  </code>
-                </div>
-              </div>
-              <button
-                type="button"
-                id="btn-copy-delete-url"
-                onClick={handleCopyUrl}
-                className="px-3.5 py-1.5 bg-rose-600 hover:bg-rose-700 active:scale-95 text-white rounded-lg font-semibold text-xs transition-all flex items-center justify-center gap-1.5 shrink-0 cursor-pointer shadow-xs"
-              >
-                {copiedUrl ? (
-                  <>
-                    <Check size={14} />
-                    <span>Copied!</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy size={14} />
-                    <span>Copy URL</span>
-                  </>
-                )}
-              </button>
             </div>
           </div>
         </div>
@@ -360,14 +344,9 @@ export default function DeleteAccountPage({
             <h2 className="text-xl md:text-2xl font-bold text-slate-900 mb-2">
               Deletion Request Submitted
             </h2>
-            <p className="text-slate-600 text-xs md:text-sm max-w-lg mx-auto mb-4 leading-relaxed">
-              Your formal account and data erasure ticket has been registered. Our security team processes all incoming requests within 24 hours.
+            <p className="text-slate-600 text-xs md:text-sm max-w-lg mx-auto mb-6 leading-relaxed">
+              Your account deletion request has been submitted. Our team will process it within 24 hours.
             </p>
-            {ticketId && (
-              <div className="inline-block bg-slate-50 border border-slate-200 px-4 py-2 rounded-xl text-xs font-mono text-indigo-700 font-bold mb-6">
-                Verification Ticket ID: <span className="text-slate-900">{ticketId}</span>
-              </div>
-            )}
             <div>
               <button
                 onClick={handleBack}

@@ -447,10 +447,10 @@ function solveFractionOperation(expr: string): SymbolicMathResult | null {
  * Percentage & Financial Math Solver (e.g. "15% of 240")
  */
 function solvePercentageOperation(expr: string): SymbolicMathResult | null {
-  const clean = expr.toLowerCase();
+  const clean = expr.toLowerCase().trim();
   
-  // "P% of N" or "P percent of N"
-  const percentMatch = clean.match(/([0-9.]+)\s*(?:%|percent)\s*(?:of)\s*([0-9.]+)/i);
+  // "P% of N" or "P percent of N" (standalone only)
+  const percentMatch = clean.match(/^([0-9.]+)\s*(?:%|percent)\s*(?:of)\s*([0-9.]+)$/i);
   if (percentMatch) {
     const p = parseFloat(percentMatch[1]);
     const n = parseFloat(percentMatch[2]);

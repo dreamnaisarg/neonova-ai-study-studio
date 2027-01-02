@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { User, ShieldAlert, Check, X, Sparkles, BookOpen } from 'lucide-react';
 import { SUBJECTS, GRADES } from '../../types';
+import AvatarDisplay from '../common/AvatarDisplay';
 
 interface UserProfileModalProps {
   currentProfile: {
@@ -65,8 +66,8 @@ export default function UserProfileModal({ currentProfile, onSave, onClose }: Us
 
         <div className="space-y-5 overflow-y-auto pr-1">
           <div className="text-center space-y-1">
-            <div className="mx-auto w-14 h-14 rounded-2xl bg-indigo-50 border border-indigo-100 flex items-center justify-center text-3xl shadow-xs">
-              {avatar}
+            <div className="mx-auto w-14 h-14 rounded-2xl bg-indigo-50 border border-indigo-100 flex items-center justify-center text-3xl shadow-xs overflow-hidden">
+              <AvatarDisplay avatar={avatar} alt={name || 'Student'} imgClassName="w-full h-full object-cover" />
             </div>
             <h3 className="text-base font-bold text-slate-900 tracking-tight mt-2">
               Student Academic Profile

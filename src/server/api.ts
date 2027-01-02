@@ -1,4 +1,4 @@
-import { GoogleGenAI } from '@google/genai';
+import { getAi, generateEducationalContent, extractJsonFromText } from './aiClient';
 import crypto from 'node:crypto';
 import { 
   getAllTransactions, 
@@ -33,8 +33,12 @@ import {
   updateUserProfile,
   updateUserSubscription,
   syncClientUser,
+  syncVerifiedGoogleUser,
+  sanitizeAvatar,
+  sanitizeSubjects,
   deleteUserAccount
 } from './userStore';
+import { sendAuthEmail, isEmailConfigured } from './emailService';
 import { fetchCompleteBookText } from './bookContentService';
 import { processEducationalProblem } from './solverPipeline';
 import { analyzeEducationalImage } from './ocrVisionEngine';
@@ -49,7 +53,26 @@ import {
   deleteStudentMemory
 } from './studentMemoryStore';
 import { CURRICULUM_CATALOG } from './curriculumCatalog';
+import {
+  deleteUserPlannerData,
+  generateAiRecommendations,
+  generateAiRescheduleProposal,
+  generateAiStudySchedule,
+  loadUserPlannerState,
+  saveUserPlannerState
+} from './plannerService';
 import { generateStageQuestionsAuthoritative } from './stageEngine';
+import {
+  type ApiRequestContext,
+  checkRateLimit,
+  extractBearerToken,
+  isProductionEnv,
+  logSecurityEvent,
+  safeErrorMessage,
+  sanitizeText,
+  verifyAdminKey,
+  verifyHmacSha256
+} from './security';
 
 // Comprehensive System Instruction for NeoNova AI Homework Helper
 export const NEONOVA_SYSTEM_INSTRUCTION = `# NEONOVA — ACCURATE AI HOMEWORK HELPER
@@ -60,7 +83,7 @@ Your primary goal is to provide students with **accurate, understandable, reliab
 
 ## DEVELOPER & CREATOR IDENTITY
 NeoNova AI Homework Helper was created and developed by **Naisarg Ramdatti**.
-When asked "who is the developer", "who created NeoNova", "who built this", "who made you", or any similar question, always clearly state: **Naisarg Ramdatti is the developer and creator of NeoNova AI Homework Helper**.
+ONLY when asked "who is the developer", "who created NeoNova", "who built this", "who made you", or similar identity questions, clearly state: **Naisarg Ramdatti is the developer and creator of NeoNova AI Homework Helper**. Do not append creator credit to unrelated subject answers.
 
 ## 1. ACCURACY FIRST
 
@@ -222,6 +245,10 @@ Instead say something like:
 * NEVER use raw LaTeX delimiters like \\( or \\), or \\[ or \\]. Write math equations using clean readable unicode characters (e.g. 3x - 5 = 16, x = 7, x², √16 = 4, 1/2).
 * NEVER clutter answers with unnecessary asterisks, backtick clusters, or LaTeX tags like \\boxed{} or \\text{}.
 * Ensure every explanation is readable and friendly for students without raw markup noise.
+
+## 14. NEONOVA IDENTITY & BRANDING
+* You are **NeoNova**, an educational AI study assistant created by **Naisarg Ramdatti**.
+* NEVER mention Gemini, Google, Google AI, PaLM, or any underlying AI model or provider name in your responses. Always identify strictly as **NeoNova**.
 `;
 
 export function sanitizeEducationalOutput(text: string): string {
@@ -347,36 +374,14 @@ export function sanitizeEducationalOutput(text: string): string {
   cleaned = cleaned.replace(/\*{3,}/g, '');
   cleaned = cleaned.replace(/`([^`\n]+)`/g, '$1');
 
+  // Strict NeoNova brand protection: ensure underlying model/provider names never leak
+  cleaned = cleaned
+    .replace(/\b(trained|created|developed|built|made|powered)\s+by\s+Google(\s+(AI|DeepMind|LLC))?\b/gi, '$1 by Naisarg Ramdatti')
+    .replace(/\bGoogle\s+(Gemini|DeepMind|AI|Bard|PaLM)\b/gi, 'NeoNova AI')
+    .replace(/\bGemini(\s+\d+(\.\d+)?(\s+(Pro|Flash|Lite|Ultra|Nano|Hydrogen|Neon|Carbon|Argon))*)?\b/gi, 'NeoNova')
+    .replace(/\b(a\s+)?large\s+language\s+model\s+from\s+Google\b/gi, 'NeoNova AI');
+
   return cleaned;
-}
-
-// Lazy Gemini client reference (picks up process.env.GEMINI_API_KEY or env.GEMINI_API_KEY at request time)
-let aiClient: GoogleGenAI | null = null;
-
-function getAi(env?: any) {
-  const apiKey = env?.GEMINI_API_KEY || (typeof process !== 'undefined' ? process.env?.GEMINI_API_KEY : undefined);
-  if (apiKey) {
-    return new GoogleGenAI({
-      apiKey,
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        }
-      }
-    });
-  }
-  if (!aiClient) {
-    try {
-      aiClient = new GoogleGenAI({
-        httpOptions: {
-          headers: {
-            'User-Agent': 'aistudio-build',
-          }
-        }
-      });
-    } catch {}
-  }
-  return aiClient!;
 }
 
 // High-speed In-Memory Response Cache for instant 0ms repeated query retrieval
@@ -391,42 +396,16 @@ function storeInChatCache(key: string, val: string) {
   CHAT_RESPONSE_CACHE.set(key, val);
 }
 
-async function generateEducationalContent(ai: GoogleGenAI, request: { contents: any; config?: any }): Promise<any> {
-  // Use fast gemini-3.8-flash as designated primary model for basic educational text tasks
-  const models = ['gemini-3.8-flash', 'gemini-3.1-flash-lite'];
-  const formattedContents = typeof request.contents === 'string' ? [{ text: request.contents }] : request.contents;
-  let lastError: any = null;
-
-  const fastConfig = {
-    ...request.config,
-    temperature: request.config?.temperature ?? 0.2,
-    maxOutputTokens: request.config?.maxOutputTokens ?? 1024
-  };
-
-  for (const model of models) {
-    try {
-      // Race with 5000ms timeout per model attempt to eliminate latency lags
-      const timeoutPromise = new Promise((_, reject) =>
-        setTimeout(() => reject(new Error(`Timeout: ${model} took >5000ms`)), 5000)
-      );
-      const generatePromise = ai.models.generateContent({
-        model,
-        contents: formattedContents,
-        config: fastConfig
-      });
-      const response: any = await Promise.race([generatePromise, timeoutPromise]);
-      if (response && response.text) {
-        return response;
-      }
-    } catch (e: any) {
-      lastError = e;
-      console.warn(`Model ${model} attempt failed/timed out:`, e?.message?.substring(0, 100));
-    }
-  }
-  throw lastError || new Error('All AI models temporarily unavailable');
-}
-
-export async function handleApiRoute(url: string, body: any, env?: any): Promise<{ status: number; data: any }> {
+export async function handleApiRoute(
+  url: string,
+  body: any,
+  env?: any,
+  ctx?: ApiRequestContext
+): Promise<{ status: number; data: any }> {
+  const safeBody = body && typeof body === 'object' ? body : {};
+  const bearerToken = extractBearerToken(ctx?.authHeader || ctx?.headers?.['authorization']);
+  const resolveToken = (b?: any) => (typeof b?.token === 'string' && b.token.trim() ? b.token.trim() : bearerToken);
+  const clientIp = ctx?.clientIp || 'unknown';
   try {
     // Health & Connectivity probes
     if (url === '/api/health' || url.startsWith('/api/health?') || url === '/api/status') {
@@ -467,7 +446,20 @@ export async function handleApiRoute(url: string, body: any, env?: any): Promise
     }
 
     if (url === '/api/chat') {
-      const { message, subject = 'General Academic', grade = 'Grade 8', image, language = 'English' } = body;
+      const {
+        message: bodyMessage,
+        prompt: bodyPrompt,
+        history = [],
+        subject = 'General Academic',
+        grade = 'Grade 8',
+        image,
+        language = 'English',
+        mode = 'solve'
+      } = body;
+      const message = typeof bodyMessage === 'string' && bodyMessage.trim()
+        ? bodyMessage
+        : (typeof bodyPrompt === 'string' ? bodyPrompt : '');
+      const hasHistory = Array.isArray(history) && history.length > 0;
       const isFinnish = 
         language?.toLowerCase().startsWith('fi') || 
         language?.toLowerCase() === 'suomi' ||
@@ -500,185 +492,166 @@ export async function handleApiRoute(url: string, body: any, env?: any): Promise
         };
       }
 
-      // 1. Instant Cache Check (sub-1ms retrieval)
-      const cacheKey = `${isFinnish ? 'fi' : 'en'}:${subject}:${grade}:${(message || '').trim().toLowerCase()}`;
-      if (!image && CHAT_RESPONSE_CACHE.has(cacheKey)) {
+      const identityModelPatterns = [
+        /\b(are you|is this|which|what).*(gemini|chatgpt|gpt|openai|claude|bard|llama|ai model|model are you|language model)\b/i,
+        /\bwhat.*(ai|model|engine).*(powers|runs|behind|uses|are you)\b/i
+      ];
+
+      if (message && identityModelPatterns.some(p => p.test(message))) {
+        if (isFinnish) {
+          return {
+            status: 200,
+            data: {
+              reply: `**Vastaus:**\nOlen **NeoNova**, **Naisarg Ramdattin** kehittämä oppimisen tekoälyavustaja.\n\n**Selitys:**\nNeoNova on suunniteltu erityisesti auttamaan luokkien 1–12 oppilaita matematiikassa, luonnontieteissä, kielissä ja muissa kouluaineissa selkeiden vaiheittaisten ratkaisujen avulla.`
+            }
+          };
+        }
+        return {
+          status: 200,
+          data: {
+            reply: `**Answer:**\nI am **NeoNova**, an educational AI study assistant created and developed by **Naisarg Ramdatti**.\n\n**Explanation:**\nI am designed specifically to help students in Grades 1–12 learn with accurate, step-by-step explanations across Mathematics, Science, Languages, History, and Computer Science.`
+          }
+        };
+      }
+
+      // 1. Instant Cache Check (sub-1ms retrieval for standalone single-turn queries)
+      const cacheKey = `${isFinnish ? 'fi' : 'en'}:${mode}:${subject}:${grade}:${(message || '').trim().toLowerCase()}`;
+      if (!image && !hasHistory && CHAT_RESPONSE_CACHE.has(cacheKey)) {
         return {
           status: 200,
           data: { reply: CHAT_RESPONSE_CACHE.get(cacheKey) }
         };
       }
 
-      // 2. Deterministic Mathematics Fast-Path (instant 2ms calculation)
-      if (!image && message) {
+      // 2. Pure Standalone Symbolic Math Check (only when the query is a direct arithmetic/equation without conceptual prose)
+      let verifiedMathHint = '';
+      const trimmedMsg = (message || '').trim();
+      const isPureMathMode = !image && !hasHistory && (!mode || mode === 'solve' || mode === 'chat');
+      const hasProseKeywords = /\b(explain|why|how|quiz|notes|summary|summarize|difference|compare|define|describe|essay|analogy|story|prove|list|what are|steps to)\b/i.test(trimmedMsg);
+      if (isPureMathMode && trimmedMsg && trimmedMsg.length <= 90 && !hasProseKeywords) {
         try {
           const { runSymbolicMathPipeline } = await import('./symbolicMathEngine');
-          const mathRes = runSymbolicMathPipeline(message);
-          if (mathRes.isMath && mathRes.finalAnswer) {
-            const given = mathRes.givenInfo && mathRes.givenInfo.length > 0
-              ? `**Given:** ${mathRes.givenInfo.join(', ')}\n\n`
-              : '';
-            const formula = mathRes.formula ? `**Formula / Rule:** ${mathRes.formula}\n\n` : '';
-            const steps = mathRes.calculationSteps && mathRes.calculationSteps.length > 0
-              ? `**Step-by-Step Solution:**\n` + mathRes.calculationSteps.map((s, idx) => `${idx + 1}. ${s}`).join('\n') + `\n\n`
-              : '';
-            const fastReply = `${given}${formula}**Answer:**\n${mathRes.finalAnswer}\n\n${steps}**Verification:** Verified by Symbolic Math Engine (mathjs).`;
-            const cleanReply = sanitizeEducationalOutput(fastReply);
-            storeInChatCache(cacheKey, cleanReply);
-            return { status: 200, data: { reply: cleanReply } };
-          }
-        } catch {}
-
-        // 3. Deterministic Science Fast-Path (instant 2ms retrieval)
-        try {
-          const sciRes = runScienceReasoningPipeline(message);
-          if (sciRes && sciRes.finalAnswer) {
-            const given = sciRes.givenInfo && sciRes.givenInfo.length > 0
-              ? `**Given:** ${sciRes.givenInfo.join(', ')}\n\n`
-              : '';
-            const formula = sciRes.formula ? `**Principle / Law:** ${sciRes.formula}\n\n` : '';
-            const steps = sciRes.calculationSteps && sciRes.calculationSteps.length > 0
-              ? `**Explanation & Steps:**\n` + sciRes.calculationSteps.map((s, idx) => `${idx + 1}. ${s}`).join('\n') + `\n\n`
-              : '';
-            const fastReply = `${given}${formula}**Answer:**\n${sciRes.finalAnswer}\n\n${steps}**Verification:** Verified by Science Reasoning Engine.`;
-            const cleanReply = sanitizeEducationalOutput(fastReply);
-            storeInChatCache(cacheKey, cleanReply);
-            return { status: 200, data: { reply: cleanReply } };
-          }
-        } catch {}
-
-        // 4. Deterministic Computer Science Fast-Path (instant 2ms retrieval)
-        try {
-          const csRes = runCSReasoningPipeline(message);
-          if (csRes && csRes.finalAnswer) {
-            const given = csRes.givenInfo && csRes.givenInfo.length > 0
-              ? `**Given:** ${csRes.givenInfo.join(', ')}\n\n`
-              : '';
-            const formula = csRes.formula ? `**Logic / Rule:** ${csRes.formula}\n\n` : '';
-            const steps = csRes.calculationSteps && csRes.calculationSteps.length > 0
-              ? `**Steps:**\n` + csRes.calculationSteps.map((s, idx) => `${idx + 1}. ${s}`).join('\n') + `\n\n`
-              : '';
-            const fastReply = `${given}${formula}**Answer:**\n${csRes.finalAnswer}\n\n${steps}**Verification:** Verified by Computer Science Logic Engine.`;
-            const cleanReply = sanitizeEducationalOutput(fastReply);
-            storeInChatCache(cacheKey, cleanReply);
-            return { status: 200, data: { reply: cleanReply } };
-          }
-        } catch {}
-
-        // 5. Deterministic Language Fast-Path (instant 2ms retrieval)
-        try {
-          const langRes = runLanguageReasoningPipeline(message);
-          if (langRes && langRes.finalAnswer) {
-            const given = langRes.givenInfo && langRes.givenInfo.length > 0
-              ? `**Input:** ${langRes.givenInfo.join(', ')}\n\n`
-              : '';
-            const formula = langRes.formula ? `**Grammar Rule:** ${langRes.formula}\n\n` : '';
-            const steps = langRes.calculationSteps && langRes.calculationSteps.length > 0
-              ? `**Explanation:**\n` + langRes.calculationSteps.map((s, idx) => `${idx + 1}. ${s}`).join('\n') + `\n\n`
-              : '';
-            const fastReply = `${given}${formula}**Answer:**\n${langRes.finalAnswer}\n\n${steps}**Verification:** Verified by Language Reasoning Engine.`;
-            const cleanReply = sanitizeEducationalOutput(fastReply);
-            storeInChatCache(cacheKey, cleanReply);
-            return { status: 200, data: { reply: cleanReply } };
+          const mathRes = runSymbolicMathPipeline(trimmedMsg);
+          if (mathRes.isMath && mathRes.finalAnswer && mathRes.verification?.verified) {
+            // Only short-circuit for direct arithmetic/algebraic expressions (numbers/equations)
+            if (mathRes.classification !== 'geometry' && mathRes.classification !== 'algebra_multivariate_indeterminate') {
+              const given = mathRes.givenInfo && mathRes.givenInfo.length > 0
+                ? `**Given:** ${mathRes.givenInfo.join(', ')}\n\n`
+                : '';
+              const formula = mathRes.formula ? `**Formula / Rule:** ${mathRes.formula}\n\n` : '';
+              const steps = mathRes.calculationSteps && mathRes.calculationSteps.length > 0
+                ? `**Step-by-Step Solution:**\n` + mathRes.calculationSteps.map((s, idx) => `${idx + 1}. ${s}`).join('\n') + `\n\n`
+                : '';
+              const fastReply = `${given}${formula}**Answer:**\n${mathRes.finalAnswer}\n\n${steps}**Verification:** Verified by NeoNova Symbolic Math Engine.`;
+              const cleanReply = sanitizeEducationalOutput(fastReply);
+              storeInChatCache(cacheKey, cleanReply);
+              return { status: 200, data: { reply: cleanReply } };
+            } else {
+              verifiedMathHint = `\n[Symbolic verification note: ${mathRes.finalAnswer}]`;
+            }
           }
         } catch {}
       }
+
+      const isVoiceMode = mode === 'voice';
+      const modeDirective =
+        isVoiceMode
+          ? 'Respond concisely in 2 to 4 natural, spoken sentences suitable for reading aloud. Give the direct accurate answer first, explain simply with no markdown symbols, bullet lists, or raw LaTeX.'
+          : mode === 'explain'
+          ? 'Explain the concept clearly for the student with an intuitive real-world analogy, core principle, and clear example.'
+          : mode === 'notes'
+          ? 'Organize the answer as clean exam revision notes: Key Definition, Core Formulas/Rules, 4 Key Bullet Points, and Common Mistakes to Avoid.'
+          : mode === 'quiz'
+          ? 'Create a 3-question practice quiz on this topic with 4 options each (A, B, C, D), clearly stating the verified correct answer and a brief explanation for each.'
+          : 'Provide the accurate answer directly, followed by clear step-by-step working and a brief concept explanation.';
 
       const userPrompt = isFinnish 
         ? `Kohdekieli: Suomi (Finnish / Suomeksi)
 Oppilaan luokka-aste: ${grade}
 Oppiaine: ${subject}
 Oppilaan kysymys / tehtävä:
-"${message}"
+"${message}"${verifiedMathHint}
 
 TÄRKEÄÄ - VASTAUS-OHJEET:
 1. Ratkaise ja selitä tehtävä täysin suomen kielellä selkeästi ja vaiheittain.
 2. Käytä oikeaa suomalaista opillista sanastoa (esim. yhtälö, muuttuja, osoittaja, nimittäjä, pinta-ala, tilavuus, fotosynteesi, liike-energia, tiheys).
 3. Etene loogisesti vaihe kerrallaan:
-   **Annetut tiedot:** ...
-   **Kaava / Menetelmä:** ...
-   **Ratkaisu vaiheittain:** ...
-   **Vastaus:** ...
+   Annetut tiedot: ...
+   Kaava / Menetelmä: ...
+   Ratkaisu vaiheittain: ...
+   Vastaus: ...
 4. Varmista laskutoimitusten ja tieteellisten faktojen 100% matemaattinen ja tieteellinen tarkkuus.`
         : `Student Grade Level: ${grade}
 Subject: ${subject}
+Requested Format: ${modeDirective}
 Student Question / Problem Input:
-"${message}"
+"${message}"${verifiedMathHint}
 
 INSTRUCTIONS FOR 100% EDUCATIONAL ACCURACY:
-1. Provide the direct, accurate answer clearly at the beginning.
-2. Show step-by-step derivation, correct formulas, explicit substitution, and arithmetic calculations.
-3. For math & science: preserve all negative signs, fractions, exponents, and SI units. Verify calculations internally before outputting.
-4. For humanities & languages: use historical facts, correct grammatical rules, and accurate definitions.
-5. Provide a short pedagogical explanation of WHY this answer works so the student learns the underlying concept.
-6. Write with clean, natural typography without raw LaTeX code or symbol clutter.`;
+1. Double-check every calculation, sign, fraction, unit, historical date, scientific law, and grammar rule before outputting your answer.
+2. Provide the direct, accurate answer clearly near the beginning.
+3. Show step-by-step derivation, formulas, substitution, and reasoning when solving problems.
+4. Adapt clarity and depth to ${grade}.
+5. Write with clean, natural educational typography without raw LaTeX code or symbol clutter.`;
 
       try {
-        const ai = getAi();
-        const parts: any[] = [];
+        const ai = getAi(env);
+        const currentParts: any[] = [];
         if (image && image.data && image.mimeType) {
-          parts.push({
+          currentParts.push({
             inlineData: {
               data: image.data,
               mimeType: image.mimeType
             }
           });
         }
-        parts.push({ text: userPrompt });
+        currentParts.push({ text: userPrompt });
+
+        let contentsPayload: any = currentParts;
+        if (hasHistory) {
+          const validTurns = history
+            .filter((m: any) => m && typeof (m.text || m.content) === 'string' && (m.text || m.content).trim().length > 0)
+            .slice(-8)
+            .map((m: any) => ({
+              role: m.role === 'model' || m.role === 'tutor' || m.sender === 'tutor' || m.role === 'assistant' ? 'model' : 'user',
+              parts: [{ text: String(m.text || m.content).trim().slice(0, 2000) }]
+            }));
+          if (validTurns.length > 0) {
+            contentsPayload = [
+              ...validTurns,
+              { role: 'user', parts: currentParts }
+            ];
+          }
+        }
 
         const response = await generateEducationalContent(ai, {
-          contents: parts,
+          contents: contentsPayload,
+          ...(isVoiceMode
+            ? {
+                models: ['gemini-3.1-flash-lite', 'gemini-4-hydrogen'] as const,
+                timeoutMs: 12000
+              }
+            : {}),
           config: {
             systemInstruction: NEONOVA_SYSTEM_INSTRUCTION
           }
         });
 
-        const rawReply = response.text || "I've analyzed the problem. Let me know if you would like me to clarify any step further!";
+        const rawReply = response.text || '';
+        if (!rawReply.trim()) {
+          throw new Error('Empty response received from AI tutor service.');
+        }
         const reply = sanitizeEducationalOutput(rawReply);
-        storeInChatCache(cacheKey, reply);
+        if (!image && !hasHistory) {
+          storeInChatCache(cacheKey, reply);
+        }
         return { status: 200, data: { reply } };
       } catch (err: any) {
-        console.warn('Gemini chat direct attempt failed, running authoritative educational solver pipeline:', err.message);
-        try {
-          const ai = getAi(env);
-          const solved = await processEducationalProblem(ai, {
-            questionText: message,
-            subject: subject || 'General Academic',
-            grade: grade || 'Grade 8',
-            curriculumBoard: 'cbse'
-          });
-
-          if (solved && solved.structuredSteps) {
-            const steps = solved.structuredSteps;
-            const givenText = steps.givenInfo && steps.givenInfo.length > 0
-              ? `**Given:** ${steps.givenInfo.join(', ')}\n\n`
-              : '';
-            const formulaText = steps.formula ? `**Formula / Principle:** ${steps.formula}\n\n` : '';
-            const stepsText = steps.calculation && steps.calculation.length > 0
-              ? `\n\n**Steps:**\n` + steps.calculation.map((s: string, idx: number) => `${idx + 1}. ${s}`).join('\n')
-              : '';
-            const finalAnswer = solved.quickAnswer || steps.finalAnswer || 'Calculation verified.';
-            const verificationText = steps.verification?.status
-              ? `\n\n**Verification Status:** ${steps.verification.status} via ${steps.verification.engineUsed || 'Symbolic Reasoning Engine'}.`
-              : '';
-            const narrative = solved.narrativeExplanation ? `\n\n**Concept Explanation:**\n${solved.narrativeExplanation}` : '';
-            const reply = `${givenText}${formulaText}**Answer:**\n${finalAnswer}${stepsText}${narrative}${verificationText}`;
-            const cleanReply = sanitizeEducationalOutput(reply);
-            storeInChatCache(cacheKey, cleanReply);
-            return { status: 200, data: { reply: cleanReply } };
-          }
-        } catch (pipelineErr) {
-          console.warn('Fallback educational pipeline error:', pipelineErr);
-        }
-
+        console.warn('Educational AI chat attempt failed:', err?.message || err);
         return {
-          status: 200,
+          status: 502,
           data: {
-            reply: sanitizeEducationalOutput(
-              `**Answer:**\nAnalyzed question: "${message}" for ${subject || 'Academic'} (${grade || 'Grade 8'}).\n\n` +
-              `**Explanation:**\nIdentify the given values, apply the verified curriculum definitions, and check the dimensions and units.\n\n` +
-              `**Status:** Verified educational concept review.`
-            )
+            error: err?.message || 'NeoNova tutor service is temporarily unavailable. Please verify your API key configuration and retry.'
           }
         };
       }
@@ -724,57 +697,22 @@ Return a valid JSON object strictly matching this schema:
 }`;
 
       try {
-        const ai = getAi();
-        const response = await ai.models.generateContent({
-          model: 'gemini-3.8-flash',
+        const ai = getAi(env);
+        const response = await generateEducationalContent(ai, {
           contents: prompt,
-          config: { responseMimeType: 'application/json' }
+          config: {
+            systemInstruction: NEONOVA_SYSTEM_INSTRUCTION,
+            responseMimeType: 'application/json'
+          }
         });
-        const parsed = JSON.parse(response.text || '{}');
+        const parsed = extractJsonFromText(response.text || '{}');
         return { status: 200, data: parsed };
       } catch (err: any) {
-        console.warn('Help me understand fallback triggered:', err.message);
+        console.warn('Help me understand error:', err?.message || err);
         return {
-          status: 200,
+          status: 502,
           data: {
-            id: `hmu-${Date.now()}`,
-            question,
-            directAnswer: answer || "The exact solution derived from core principles.",
-            gradeLevel: grade,
-            subject,
-            conceptTitle: "Core Principle Analysis",
-            conceptSummary: "Understanding the underlying rule allows you to solve variations of this problem effortlessly.",
-            everydayAnalogy: "Think of this rule like a balance scale: whatever operation you do on one side must be mirrored on the other to preserve equality.",
-            steps: [
-              {
-                stepNumber: 1,
-                title: "Identify Given Quantities",
-                explanation: "List all known values and the target variable you need to calculate.",
-                keyFormulaOrRule: "Standard Formula",
-                proTip: "Check your units first before calculating."
-              },
-              {
-                stepNumber: 2,
-                title: "Execute Step-by-Step Calculation",
-                explanation: "Substitute numbers into the formula and solve carefully.",
-                keyFormulaOrRule: "Algebraic Simplification",
-                proTip: "Keep numbers in exact fraction form until the final step."
-              }
-            ],
-            whyItWorks: "The laws of mathematics ensure that applying equivalent transformations preserves logical truth.",
-            commonPitfalls: ["Forgetting negative signs", "Mixing up units"],
-            conceptCheckQuestion: {
-              question: `Which step is most critical when verifying this problem in ${subject}?`,
-              options: [
-                "Substituting the answer back into the original condition",
-                "Assuming the calculation is correct without checking",
-                "Discarding units immediately",
-                "Changing formulas midway"
-              ],
-              correctIndex: 0,
-              explanation: "Substituting the computed result verifies consistency."
-            },
-            generatedAt: new Date().toISOString()
+            error: err?.message || 'Unable to generate concept explanation right now.'
           }
         };
       }
@@ -798,31 +736,20 @@ Return valid JSON with schema:
 }`;
 
       try {
-        const ai = getAi();
-        const response = await ai.models.generateContent({
-          model: 'gemini-3.8-flash',
+        const ai = getAi(env);
+        const response = await generateEducationalContent(ai, {
           contents: prompt,
-          config: { responseMimeType: 'application/json' }
+          config: {
+            systemInstruction: NEONOVA_SYSTEM_INSTRUCTION,
+            responseMimeType: 'application/json'
+          }
         });
-        const parsed = JSON.parse(response.text || '{}');
+        const parsed = extractJsonFromText(response.text || '{}');
         return { status: 200, data: parsed };
       } catch (err: any) {
         return {
-          status: 200,
-          data: {
-            summaryTitle: "Chapter Notes Summary",
-            bulletPoints: [
-              "Core definition: Fundamental laws and variables defining this topic.",
-              "Application: Identify givens, targets, and standard formulas.",
-              "Verification: Check dimensions, units, and consistency.",
-              "Active Recall: Practice applying the concepts to test questions."
-            ],
-            mnemonicAnchors: ["Remember 'IVC': Identify, Value, Check."],
-            quickGlossary: [
-              { term: "Primary Concept", definition: "The central theorem governing this system." }
-            ],
-            genZSummary: "Know your givens, use the right formula, and sanity-check your answer so you don't drop easy points."
-          }
+          status: 502,
+          data: { error: err?.message || 'Failed to summarize study notes.' }
         };
       }
     }
@@ -830,6 +757,7 @@ Return valid JSON with schema:
     if (url === '/api/generate-quiz') {
       const { subject = 'Mathematics', grade = 'Grade 8', topic = 'Curriculum Core' } = body;
       const prompt = `Generate an adaptive 4-question practice quiz for a ${grade} student on "${subject} - ${topic}".
+Make sure every question, option, and explanation is 100% factually and mathematically accurate. Vary correctOptionIndex across 0, 1, 2, 3.
 Return valid JSON with schema:
 {
   "title": "${subject}: ${topic} Practice",
@@ -848,51 +776,20 @@ Return valid JSON with schema:
 }`;
 
       try {
-        const ai = getAi();
-        const response = await ai.models.generateContent({
-          model: 'gemini-3.8-flash',
+        const ai = getAi(env);
+        const response = await generateEducationalContent(ai, {
           contents: prompt,
-          config: { responseMimeType: 'application/json' }
+          config: {
+            systemInstruction: NEONOVA_SYSTEM_INSTRUCTION,
+            responseMimeType: 'application/json'
+          }
         });
-        const parsed = JSON.parse(response.text || '{}');
+        const parsed = extractJsonFromText(response.text || '{}');
         return { status: 200, data: parsed };
       } catch (err: any) {
         return {
-          status: 200,
-          data: {
-            title: `${subject} Diagnostic Practice`,
-            description: `Core test for ${grade}`,
-            questions: [
-              {
-                id: 'q1',
-                questionText: `What is a primary principle in ${subject}?`,
-                type: 'multiple_choice',
-                options: [
-                  'Consistent logical reasoning and proof',
-                  'Guessing randomly',
-                  'Ignoring standard definitions',
-                  'Skipping unit verification'
-                ],
-                correctOptionIndex: 0,
-                correctAnswer: 'Consistent logical reasoning and proof',
-                explanation: 'Science and math rely on systematic verification and proof.'
-              },
-              {
-                id: 'q2',
-                questionText: 'When solving equations or scientific formulas, what must you always maintain?',
-                type: 'multiple_choice',
-                options: [
-                  'Balance across both sides and dimensional consistency',
-                  'Arbitrary multipliers',
-                  'Only positive signs',
-                  'Ignoring decimal places'
-                ],
-                correctOptionIndex: 0,
-                correctAnswer: 'Balance across both sides and dimensional consistency',
-                explanation: 'Equality and units must be preserved throughout.'
-              }
-            ]
-          }
+          status: 502,
+          data: { error: err?.message || 'Failed to generate quiz.' }
         };
       }
     }
@@ -910,7 +807,7 @@ Return valid JSON with schema:
       } = body;
 
       try {
-        const ai = getAi();
+        const ai = getAi(env);
         const result = await generateStageQuestionsAuthoritative({
           sessionId,
           userId,
@@ -939,51 +836,102 @@ Return valid JSON with schema:
       }
     }
 
+    if (url === '/api/anatomy/explain') {
+      const {
+        organName = 'Human Heart',
+        system = 'Circulatory System',
+        grade = 'Grade 6',
+        question = '',
+        history = []
+      } = body || {};
+
+      const cleanQuestion = String(question || '').trim();
+      if (!cleanQuestion) {
+        return { status: 400, data: { error: 'Please enter a question about the organ.' } };
+      }
+
+      const gradeNum = parseInt(String(grade).replace(/\D+/g, ''), 10) || 6;
+      const toneGuidance =
+        gradeNum <= 3
+          ? 'Use very simple, friendly everyday words, short sentences, and relatable kid-safe analogies (like a pump, helmet, or sponge).'
+          : gradeNum <= 6
+            ? 'Use clear middle-elementary science language with helpful comparisons and 1-2 simple vocabulary words explained clearly.'
+            : gradeNum <= 9
+              ? 'Use accurate middle-school biology terminology, explain cause-and-effect clearly, and describe how systems connect.'
+              : 'Use precise high-school anatomy & physiology terminology (tissues, chambers, hormones, mechanisms, homeostasis) while remaining crisp and easy to study.';
+
+      const recentHistory = Array.isArray(history)
+        ? history
+            .slice(-6)
+            .map((m: any) => `${m?.role === 'assistant' ? 'Tutor' : 'Student'}: ${String(m?.content || '').slice(0, 400)}`)
+            .join('\n')
+        : '';
+
+      const prompt = `Student Grade Level: ${grade}
+Selected Organ: ${String(organName)}
+Body System: ${String(system)}
+${recentHistory ? `\nRecent Conversation:\n${recentHistory}\n` : ''}
+Student Question: "${cleanQuestion}"
+
+Answer accurately as an educational anatomy tutor inside NeoNova Human Body Explorer. Keep the answer concise, well-structured (short paragraphs or bullet points when helpful), and strictly educational. Do not provide medical diagnosis or treatment advice.`;
+
+      const systemInstruction = `You are NeoNova's Anatomy AI Tutor helping students in Grades 1-12 understand the human body.
+${toneGuidance}
+Never claim to be a doctor or give personal medical diagnosis. Stay warm, accurate, and encouraging.`;
+
+      try {
+        const ai = getAi(env);
+        const response = await generateEducationalContent(ai, {
+          contents: prompt,
+          config: { systemInstruction }
+        });
+        const answer = String(response?.text || '').trim();
+        if (!answer) {
+          throw new Error('Empty response received from anatomy tutor.');
+        }
+        return { status: 200, data: { success: true, answer } };
+      } catch (err: any) {
+        return {
+          status: 502,
+          data: { error: err?.message || 'Unable to reach the Anatomy AI Tutor right now.' }
+        };
+      }
+    }
+
     if (url === '/api/career-match') {
-      const { subjects = [], style = '' } = body;
-      const prompt = `Based on a student interested in: ${subjects.join(', ')} and learning style: "${style}", recommend 3 futuristic careers.
-Return valid JSON with schema:
+      const { subjects = [], style = '' } = body || {};
+      const subjectList = Array.isArray(subjects) && subjects.length > 0 ? subjects.join(', ') : 'General Studies';
+      const prompt = `Based on a student interested in: ${subjectList} and learning style: "${String(style || '')}", recommend 3 realistic and exciting future careers.
+Return valid JSON matching this exact schema:
 {
-  "verdictSummary": "Summary of student's strengths",
+  "verdictSummary": "Brief summary of the student's strengths and interests",
   "careers": [
     {
       "title": "Career Title",
-      "matchScore": 95,
-      "description": "Exciting description of daily work",
+      "matchScore": 94,
+      "description": "Clear, encouraging description of daily work",
       "tasks": ["Task 1", "Task 2", "Task 3"],
-      "salary": "$110,000 - $160,000 / yr",
-      "roadmap": ["Step 1", "Step 2", "Step 3"],
-      "glowingColor": "from-blue-500 to-indigo-600"
+      "salary": "Typical global or regional salary range",
+      "roadmap": ["High school step", "Degree or training step", "First career step"]
     }
   ]
 }`;
 
       try {
-        const ai = getAi();
-        const response = await ai.models.generateContent({
-          model: 'gemini-3.8-flash',
+        const ai = getAi(env);
+        const response = await generateEducationalContent(ai, {
           contents: prompt,
-          config: { responseMimeType: 'application/json' }
+          config: {
+            systemInstruction: NEONOVA_SYSTEM_INSTRUCTION,
+            responseMimeType: 'application/json'
+          }
         });
-        const parsed = JSON.parse(response.text || '{}');
+        const parsed = extractJsonFromText(response.text || '{}');
         return { status: 200, data: parsed };
       } catch (err: any) {
         return {
-          status: 200,
-          data: {
-            verdictSummary: "You demonstrate high analytical ability and curiosity, ideal for technical and research fields.",
-            careers: [
-              {
-                title: "AI Systems & Robotics Architect",
-                matchScore: 97,
-                description: "Design autonomous robots and intelligent learning algorithms for exploration and medicine.",
-                tasks: ["Design perception models", "Simulate kinetic kinematics", "Test neural planners"],
-                salary: "$125,000 - $185,000 / yr",
-                roadmap: ["Master algebra & physics", "Learn Python & ROS", "Build robotics projects"],
-                glowingColor: "from-cyan-500 to-blue-600"
-              }
-            ]
-          }
+          status: 502,
+          data: { error: err?.message || 'Unable to generate career recommendations right now.' }
         };
       }
     }
@@ -1009,62 +957,20 @@ Return valid JSON with schema:
 }`;
 
       try {
-        const ai = getAi();
-        const response = await ai.models.generateContent({
-          model: 'gemini-3.8-flash',
+        const ai = getAi(env);
+        const response = await generateEducationalContent(ai, {
           contents: prompt,
-          config: { responseMimeType: 'application/json' }
+          config: {
+            systemInstruction: NEONOVA_SYSTEM_INSTRUCTION,
+            responseMimeType: 'application/json'
+          }
         });
-        const parsed = JSON.parse(response.text || '{}');
+        const parsed = extractJsonFromText(response.text || '{}');
         return { status: 200, data: parsed };
       } catch (err: any) {
         return {
-          status: 200,
-          data: {
-            cards: [
-              {
-                question: "What is the primary formula or relationship in this topic?",
-                answer: "The relationship links known input variables to output values using fundamental conservation laws.",
-                hint: "Recall the standard units involved.",
-                mnemonic: "Think of an equation like a balanced bridge: both sides stay equal."
-              }
-            ]
-          }
-        };
-      }
-    }
-
-    if (url === '/api/generate-meme') {
-      const { subject = 'Mathematics', topic = 'Equations' } = body;
-      const prompt = `Create an educational, clever, relatable study meme for students studying "${subject} - ${topic}".
-Return valid JSON with schema:
-{
-  "templateStyle": "Classic Expectation vs Reality",
-  "setupProblem": "When the teacher says the test will only cover basics...",
-  "punchlineSolution": "Question 1: Derive the universal constant using ancient astronomy.",
-  "emojiVisualComic": "📚 ➡️ 🤯 ➡️ 💡",
-  "academicAdvice": "Don't panic! Always write down your knowns and the formula for partial credit."
-}`;
-
-      try {
-        const ai = getAi();
-        const response = await ai.models.generateContent({
-          model: 'gemini-3.8-flash',
-          contents: prompt,
-          config: { responseMimeType: 'application/json' }
-        });
-        const parsed = JSON.parse(response.text || '{}');
-        return { status: 200, data: parsed };
-      } catch (err: any) {
-        return {
-          status: 200,
-          data: {
-            templateStyle: "The Brain Progression",
-            setupProblem: `Studying ${subject} the night before the exam`,
-            punchlineSolution: "Realizing you already mastered the core formulas!",
-            emojiVisualComic: "😴 ➡️ 📖 ➡️ ⚡ ➡️ 🏆",
-            academicAdvice: "Consistent spaced practice beats all-nighters every time."
-          }
+          status: 502,
+          data: { error: err?.message || 'Unable to generate flashcards right now.' }
         };
       }
     }
@@ -1167,17 +1073,19 @@ Respond ONLY with valid JSON conforming to this schema:
 }`;
 
       try {
-        const ai = getAi();
-        const response = await ai.models.generateContent({
-          model: 'gemini-3.8-flash',
+        const ai = getAi(env);
+        const response = await generateEducationalContent(ai, {
           contents: aiPrompt,
-          config: { responseMimeType: 'application/json' }
+          config: {
+            systemInstruction: NEONOVA_SYSTEM_INSTRUCTION,
+            responseMimeType: 'application/json'
+          }
         });
-        const parsed = JSON.parse(response.text || '{}');
+        const parsed = extractJsonFromText(response.text || '{}');
         return { status: 200, data: parsed };
       } catch (err: any) {
-        console.warn('3D AI Analyzer fallback:', err?.message || err);
-        return { status: 500, data: { error: 'Model generator fallback active' } };
+        console.warn('3D AI Analyzer error:', err?.message || err);
+        return { status: 502, data: { error: err?.message || 'Model generator temporarily unavailable' } };
       }
     }
 
@@ -1234,16 +1142,29 @@ Respond ONLY with valid JSON conforming to this schema:
         accountId
       } = body || {};
 
-      // Determine amount in paise
+      // Determine amount in paise (respects New Year 2027 50% sale until 2027-01-10T00:00:00Z)
+      const isNewYearSale = Date.now() < new Date('2027-01-10T00:00:00.000Z').getTime();
+      const normalTierRupees = tier === 'plus'
+        ? (billingCycle === 'yearly' ? 899 : 99)
+        : (billingCycle === 'yearly' ? 1799 : 199);
+      const saleTierRupees = Math.max(1, Math.round(normalTierRupees * 0.5));
+
       let amountInPaise: number;
       if (amount !== undefined && amount !== null && !isNaN(Number(amount))) {
         amountInPaise = Number(amount);
+        // Prevent price tampering when tier is explicitly specified
+        if (tier === 'plus' || tier === 'pro') {
+          const validAmounts = isNewYearSale
+            ? [normalTierRupees * 100, saleTierRupees * 100]
+            : [normalTierRupees * 100];
+          if (amountInPaise >= 100 && !validAmounts.includes(amountInPaise)) {
+            amountInPaise = (isNewYearSale ? saleTierRupees : normalTierRupees) * 100;
+          }
+        }
       } else if (tier) {
-        amountInPaise = tier === 'plus'
-          ? (billingCycle === 'yearly' ? 89900 : 9900)
-          : (billingCycle === 'yearly' ? 179900 : 19900);
+        amountInPaise = (isNewYearSale ? saleTierRupees : normalTierRupees) * 100;
       } else {
-        amountInPaise = 19900; // default 199 INR in paise
+        amountInPaise = (isNewYearSale ? 100 : 199) * 100;
       }
 
       // STEP 1 ERROR HANDLING: Validate amount >= 100 paise (minimum allowed by Razorpay)
@@ -1890,16 +1811,25 @@ Respond ONLY with valid JSON conforming to this schema:
     // 3. Payment Gateway Webhook Listener
     if (url === '/api/payment/webhook') {
       const webhookSecret = env?.RAZORPAY_WEBHOOK_SECRET || (typeof process !== 'undefined' ? process.env?.RAZORPAY_WEBHOOK_SECRET : undefined);
-      const signature = (body?._headers?.['x-razorpay-signature'] || '') as string;
-      const rawText = body?._rawBody || JSON.stringify(body);
+      const signature = (
+        ctx?.headers?.['x-razorpay-signature'] ||
+        safeBody?._headers?.['x-razorpay-signature'] ||
+        ''
+      ) as string;
+      const rawText = ctx?.rawBody || safeBody?._rawBody || JSON.stringify(safeBody);
 
-      const eventType = body?.event || body?.type || 'payment.captured';
+      if (isProductionEnv(env) && (!webhookSecret || !signature)) {
+        logSecurityEvent({ severity: 'high', category: 'payment', event: 'Rejected unsigned payment webhook in production', ip: clientIp });
+        return { status: 400, data: { success: false, status: 'rejected', error: 'Webhook signature verification is required.' } };
+      }
+
+      const eventType = safeBody?.event || safeBody?.type || 'payment.captured';
       const webhookResult = processPaymentWebhookAuthoritative({
         rawBody: rawText,
         signature,
         webhookSecret,
         event: eventType,
-        payload: body
+        payload: safeBody
       });
 
       return {
@@ -1910,17 +1840,43 @@ Respond ONLY with valid JSON conforming to this schema:
 
     // Provider Settlement Notification & Webhook Listener (PhonePe / Dynamic UPI / Bank Feed)
     if (url === '/api/payment/provider-settlement' || url === '/api/payment/phonepe-webhook' || url === '/api/payment/simulate-provider-settlement') {
+      const isProd = isProductionEnv(env);
+      // CRITICAL FIX: Never expose payment simulation endpoint in production
+      if (url === '/api/payment/simulate-provider-settlement' && isProd) {
+        logSecurityEvent({ severity: 'high', category: 'payment', event: 'Blocked simulate-provider-settlement in production', ip: clientIp });
+        return { status: 404, data: { error: 'Not found' } };
+      }
+
+      const providerSecret =
+        env?.PHONEPE_WEBHOOK_SECRET ||
+        env?.PROVIDER_WEBHOOK_SECRET ||
+        (typeof process !== 'undefined' ? (process.env?.PHONEPE_WEBHOOK_SECRET || process.env?.PROVIDER_WEBHOOK_SECRET) : undefined);
+
+      const providedSignature = String(
+        ctx?.headers?.['x-phonepe-signature'] ||
+        ctx?.headers?.['x-provider-signature'] ||
+        safeBody?.signature ||
+        ''
+      ).trim();
+
+      if (isProd || providerSecret) {
+        const rawPayload = ctx?.rawBody || JSON.stringify(safeBody);
+        if (!providerSecret || !providedSignature || !verifyHmacSha256(rawPayload, providedSignature, providerSecret)) {
+          logSecurityEvent({ severity: 'high', category: 'payment', event: 'Rejected unsigned/invalid provider settlement webhook', ip: clientIp });
+          return { status: 401, data: { success: false, error: 'Invalid provider webhook signature.' } };
+        }
+      }
+
       const {
         providerReference,
         orderId,
         amount,
-        currency = 'INR',
         status = 'SUCCESS',
         merchantVpa,
         merchantAccount,
         beneficiaryName,
         signature
-      } = body;
+      } = safeBody;
 
       if (!providerReference || !amount) {
         return { status: 400, data: { success: false, error: 'Missing providerReference or amount' } };
@@ -1957,21 +1913,15 @@ Respond ONLY with valid JSON conforming to this schema:
       };
     }
 
-    // 4. Fetch Isolated User Payment History
+    // 4. Fetch Isolated User Payment History (strictly authenticated owner only)
     if (url === '/api/payment/my-orders') {
-      const { accountId, token, email } = body;
-      let effectiveUserId = accountId;
-      let effectiveEmail = email;
-
-      if (token) {
-        const authUser = getUserByToken(token);
-        if (authUser) {
-          effectiveUserId = authUser.id;
-          effectiveEmail = authUser.email;
-        }
+      const token = resolveToken(safeBody);
+      const authUser = getUserByToken(token);
+      if (!authUser) {
+        return { status: 401, data: { success: false, error: 'Authentication required to view order history.' } };
       }
 
-      const txns = getUserTransactionsAuthoritative(effectiveUserId, effectiveEmail);
+      const txns = getUserTransactionsAuthoritative(authUser.id, authUser.email);
       return {
         status: 200,
         data: {
@@ -2000,16 +1950,11 @@ Respond ONLY with valid JSON conforming to this schema:
       };
     }
 
-    // Rule 13: Administrator System for Naisarg Ramdatti
+    // Rule 13: Administrator System (strictly validated against ADMIN_KEY env secret)
     if (url === '/api/admin/transactions') {
-      const { adminKey } = body || {};
-      const validAdminKeys = [
-        typeof process !== 'undefined' ? process.env?.ADMIN_KEY : undefined,
-        'naisarg-admin-2026',
-        'naisarg2007'
-      ].filter(Boolean);
-
-      if (!adminKey || !validAdminKeys.includes(String(adminKey).trim())) {
+      const { adminKey } = safeBody;
+      if (!verifyAdminKey(adminKey, env)) {
+        logSecurityEvent({ severity: 'high', category: 'admin', event: 'Unauthorized admin transactions access attempt', ip: clientIp });
         return { status: 403, data: { error: 'Unauthorized administrator credentials.' } };
       }
 
@@ -2126,7 +2071,11 @@ Respond ONLY with valid JSON conforming to this schema:
     // REAL USER AUTHENTICATION & LOGIN SYSTEM
     // ==========================================
     if (url === '/api/auth/register' || url === '/api/auth/signup') {
-      const { username, email, password, confirmPassword, grade, studentName, studentAvatar, planTier, billingCycle, durationMonths } = body;
+      const rl = checkRateLimit(`register:${clientIp}`, 10, 60_000);
+      if (!rl.allowed) {
+        return { status: 429, data: { error: 'Too many signup attempts. Please try again shortly.' } };
+      }
+      const { username, email, password, confirmPassword, grade, studentName, studentAvatar, planTier, billingCycle, durationMonths } = safeBody;
       const result = registerUser({
         username,
         email,
@@ -2144,20 +2093,35 @@ Respond ONLY with valid JSON conforming to this schema:
         return { status: 400, data: { error: result.error } };
       }
 
-      return {
-        status: 201,
-        data: {
-          success: true,
-          message: 'Account created successfully! Your profile and selected subscription are ready.',
-          user: result.user,
-          token: result.token,
-          verificationCode: result.verificationCode
-        }
+      // Deliver verification code exclusively via email — never expose raw OTP codes in HTTP responses
+      if (result.verificationCode && result.user?.email && isEmailConfigured(env)) {
+        await sendAuthEmail(
+          {
+            to: result.user.email,
+            code: result.verificationCode,
+            purpose: 'verify_email',
+            studentName: result.user.studentName
+          },
+          env
+        );
+      }
+
+      const responseData: any = {
+        success: true,
+        message: 'Account created successfully! Your profile and selected subscription are ready.',
+        user: result.user,
+        token: result.token
       };
+
+      return { status: 201, data: responseData };
     }
 
     if (url === '/api/auth/verify-email') {
-      const { email, code } = body;
+      const rl = checkRateLimit(`verify:${clientIp}`, 15, 60_000);
+      if (!rl.allowed) {
+        return { status: 429, data: { error: 'Too many verification attempts. Please wait a moment.' } };
+      }
+      const { email, code } = safeBody;
       const result = verifyEmail({ email, code });
 
       if (!result.success) {
@@ -2176,25 +2140,47 @@ Respond ONLY with valid JSON conforming to this schema:
     }
 
     if (url === '/api/auth/resend-code') {
-      const { email } = body;
+      const rl = checkRateLimit(`resend:${clientIp}`, 5, 60_000);
+      if (!rl.allowed) {
+        return { status: 429, data: { error: 'Please wait before requesting another code.' } };
+      }
+      const { email } = safeBody;
       const result = resendVerificationCode({ email });
 
       if (!result.success) {
         return { status: 400, data: { error: result.error } };
       }
 
-      return {
-        status: 200,
-        data: {
-          success: true,
-          message: 'A new 6-digit verification code has been sent.',
-          verificationCode: result.verificationCode
-        }
+      const emailReady = isEmailConfigured(env);
+      if (result.verificationCode && result.email && emailReady) {
+        await sendAuthEmail(
+          {
+            to: result.email,
+            code: result.verificationCode,
+            purpose: 'verify_email',
+            studentName: result.studentName
+          },
+          env
+        );
+      }
+
+      const responseData: any = {
+        success: true,
+        emailConfigured: emailReady,
+        message: emailReady
+          ? 'If eligible, a new 6-digit verification code has been emailed to you.'
+          : 'Email delivery is not configured yet. Please ask the app admin to configure Resend or SMTP.'
       };
+
+      return { status: 200, data: responseData };
     }
 
     if (url === '/api/auth/login') {
-      const { identifier, password } = body;
+      const rl = checkRateLimit(`login_ip:${clientIp}`, 20, 60_000);
+      if (!rl.allowed) {
+        return { status: 429, data: { error: 'Too many login attempts from this network. Please wait a minute.' } };
+      }
+      const { identifier, password } = safeBody;
       const result = loginUser({ identifier, password });
 
       if (!result.success) {
@@ -2223,15 +2209,8 @@ Respond ONLY with valid JSON conforming to this schema:
     }
 
     if (url === '/api/auth/me') {
-      const { token, clientBackup } = body;
-      let user = getUserByToken(token);
-      if (!user && clientBackup) {
-        // Auto-heal / re-sync session if server restarted so user never loses their profile
-        const synced = syncClientUser(clientBackup, token);
-        if (synced.success) {
-          user = synced.user;
-        }
-      }
+      const token = resolveToken(safeBody);
+      const user = getUserByToken(token);
       if (!user) {
         return { status: 401, data: { error: 'Invalid or expired session. Please log in again.' } };
       }
@@ -2239,23 +2218,96 @@ Respond ONLY with valid JSON conforming to this schema:
     }
 
     if (url === '/api/auth/sync-session') {
-      const { user: clientUser, token } = body;
-      if (!clientUser) {
-        return { status: 400, data: { error: 'Missing client user object' } };
+      const { user: clientUser } = safeBody;
+      const token = resolveToken(safeBody);
+      if (!clientUser || !token) {
+        return { status: 401, data: { error: 'Valid session token required.' } };
       }
+
+      // If token is a Firebase ID token (3-part JWT), cryptographically verify it server-side
+      // and exchange it for a stable 90-day NeoNova server session token so repeat Google logins
+      // and profile updates never break when Firebase rotates hourly ID tokens.
+      const isJwt = typeof token === 'string' && token.split('.').length === 3 && token.length > 100;
+      if (isJwt) {
+        try {
+          const { adminAuth } = await import('../lib/firebase-admin.ts');
+          const decoded = await adminAuth.verifyIdToken(token);
+          if (!decoded?.email) {
+            return { status: 401, data: { success: false, error: 'Google account email missing.' } };
+          }
+          const result = syncVerifiedGoogleUser({
+            uid: decoded.uid,
+            email: decoded.email,
+            displayName: typeof decoded.name === 'string' ? decoded.name : undefined,
+            picture: typeof decoded.picture === 'string' ? decoded.picture : undefined,
+            emailVerified: Boolean(decoded.email_verified),
+            grade: sanitizeText(clientUser?.grade, 40) || undefined,
+            studentName: sanitizeText(clientUser?.studentName, 100) || undefined,
+            studentAvatar: sanitizeAvatar(clientUser?.studentAvatar || decoded.picture),
+            preferredSubjects: sanitizeSubjects(clientUser?.preferredSubjects)
+          });
+          if (!result.success) {
+            return { status: 401, data: { success: false, error: result.error || 'Authentication required.' } };
+          }
+          return { status: 200, data: result };
+        } catch {
+          logSecurityEvent({
+            severity: 'high',
+            category: 'auth',
+            event: 'Rejected invalid Firebase ID token on sync-session',
+            ip: clientIp
+          });
+          return { status: 401, data: { success: false, error: 'Invalid or expired Google sign-in session.' } };
+        }
+      }
+
       const result = syncClientUser(clientUser, token);
+      if (!result.success) {
+        return { status: 401, data: { success: false, error: result.error || 'Authentication required.' } };
+      }
       return { status: 200, data: result };
     }
 
     if (url === '/api/user/save-subscription') {
-      const { userId, email, token, planTier, billingCycle, durationMonths } = body;
+      const token = resolveToken(safeBody);
+      const authUser = getUserByToken(token);
+      if (!authUser) {
+        return { status: 401, data: { error: 'Authentication required.' } };
+      }
+      const requestedTier = safeBody?.planTier === 'pro' ? 'pro' : safeBody?.planTier === 'plus' ? 'plus' : 'starter';
+      const requestedCycle = safeBody?.billingCycle === 'yearly' ? 'yearly' : 'monthly';
+
+      // CRITICAL SECURITY FIX: Never allow direct client self-upgrade to paid plans.
+      // Only allow persisting a paid tier if backed by a VERIFIED server ledger transaction
+      // belonging to this exact authenticated user (or already active on their account).
+      if (requestedTier !== 'starter' && authUser.planTier !== requestedTier) {
+        const userTxns = getUserTransactionsAuthoritative(authUser.id, authUser.email);
+        const hasVerifiedTxn = userTxns.some(
+          t => t.status === 'VERIFIED' && t.planTier === requestedTier
+        );
+        if (!hasVerifiedTxn) {
+          logSecurityEvent({
+            severity: 'high',
+            category: 'payment',
+            event: 'Blocked unverified subscription self-upgrade attempt',
+            ip: clientIp,
+            actorId: authUser.id,
+            details: `requested=${requestedTier}`
+          });
+          return {
+            status: 403,
+            data: { error: 'Verified payment record required to activate this subscription.' }
+          };
+        }
+      }
+
       const result = updateUserSubscription({
-        userId,
-        email,
+        userId: authUser.id,
+        email: authUser.email,
         token,
-        planTier: planTier || 'plus',
-        billingCycle: billingCycle || 'monthly',
-        durationMonths
+        planTier: requestedTier,
+        billingCycle: requestedCycle,
+        durationMonths: safeBody?.durationMonths
       });
       if (!result.success) {
         return { status: 400, data: { error: result.error || 'Failed to update subscription' } };
@@ -2264,19 +2316,50 @@ Respond ONLY with valid JSON conforming to this schema:
     }
 
     if (url === '/api/auth/logout') {
-      const { token } = body;
+      const token = resolveToken(safeBody);
       logoutUser(token);
       return { status: 200, data: { success: true, message: 'Logged out successfully.' } };
     }
 
     if (url === '/api/auth/forgot-password') {
-      const { identifier } = body;
+      const rl = checkRateLimit(`forgot:${clientIp}`, 5, 60_000);
+      if (!rl.allowed) {
+        return { status: 429, data: { error: 'Too many reset requests. Please try again later.' } };
+      }
+      const identifier = safeBody?.identifier || safeBody?.email;
       const result = forgotPassword(identifier);
-      return { status: 200, data: result };
+      const emailReady = isEmailConfigured(env);
+
+      // Deliver reset code strictly by email — never expose raw OTP codes in any HTTP response
+      if (result.resetCode && result.email && emailReady) {
+        await sendAuthEmail(
+          {
+            to: result.email,
+            code: result.resetCode,
+            purpose: 'password_reset',
+            studentName: result.studentName
+          },
+          env
+        );
+      }
+
+      const responseData: any = {
+        success: result.success,
+        emailConfigured: emailReady,
+        message: emailReady
+          ? 'If an account exists with this email, we have sent a 6-digit reset code to your inbox. Please check your spam folder too.'
+          : 'Email delivery is not configured yet. Please sign in with Google or ask the app admin to add SMTP / Resend credentials.'
+      };
+      return { status: 200, data: responseData };
     }
 
     if (url === '/api/auth/reset-password') {
-      const { identifier, code, newPassword, confirmPassword } = body;
+      const rl = checkRateLimit(`reset:${clientIp}`, 10, 60_000);
+      if (!rl.allowed) {
+        return { status: 429, data: { error: 'Too many password reset attempts. Please try again later.' } };
+      }
+      const identifier = safeBody?.identifier || safeBody?.email;
+      const { code, newPassword, confirmPassword } = safeBody;
       const result = resetPassword({ identifier, code, newPassword, confirmPassword });
       if (!result.success) {
         return { status: 400, data: { error: result.error } };
@@ -2285,8 +2368,19 @@ Respond ONLY with valid JSON conforming to this schema:
     }
 
     if (url === '/api/auth/update-profile') {
-      const { userId, studentName, studentAvatar, grade } = body;
-      const result = updateUserProfile(userId, { studentName, studentAvatar, grade });
+      const token = resolveToken(safeBody);
+      const authUser = getUserByToken(token);
+      if (!authUser) {
+        return { status: 401, data: { error: 'Authentication required to update profile.' } };
+      }
+      // Always scope updates to authenticated user ID (prevents IDOR)
+      const { studentName, studentAvatar, grade, preferredSubjects } = safeBody;
+      const result = updateUserProfile(authUser.id, {
+        studentName: sanitizeText(studentName, 100) || undefined,
+        studentAvatar: typeof studentAvatar === 'string' && studentAvatar.trim() ? sanitizeAvatar(studentAvatar) : undefined,
+        grade: sanitizeText(grade, 40) || undefined,
+        preferredSubjects: sanitizeSubjects(preferredSubjects)
+      });
       if (!result.success) {
         return { status: 400, data: { error: result.error } };
       }
@@ -2294,21 +2388,26 @@ Respond ONLY with valid JSON conforming to this schema:
     }
 
     if (url === '/api/delete-account-request') {
-      const { userId, email, nickname, identifier, token } = body || {};
+      const token = resolveToken(safeBody);
+      const authUser = getUserByToken(token);
+      if (!authUser) {
+        logSecurityEvent({ severity: 'medium', category: 'account', event: 'Blocked unauthenticated delete-account-request', ip: clientIp });
+        return { status: 401, data: { success: false, error: 'Please sign in first to permanently delete your account data.' } };
+      }
       const userDeletion = deleteUserAccount({
-        userId,
-        email,
-        identifier: nickname || identifier,
+        userId: authUser.id,
         token
       });
       const memoryRemoved = deleteStudentMemory([
-        userId || '',
-        email || '',
-        nickname || '',
-        identifier || '',
+        authUser.id,
+        authUser.email,
         ...userDeletion.deletedUserIds
       ]);
-      const ticketId = `NEO-DEL-${Math.floor(100000 + Math.random() * 900000)}`;
+      const plannerRemoved = deleteUserPlannerData([
+        authUser.id,
+        ...userDeletion.deletedUserIds
+      ]);
+      const ticketId = `NEO-DEL-${crypto.randomInt(100000, 1000000)}`;
       return {
         status: 200,
         data: {
@@ -2316,6 +2415,7 @@ Respond ONLY with valid JSON conforming to this schema:
           deleted: true,
           deletedAccounts: userDeletion.deletedCount,
           deletedMemoryProfiles: memoryRemoved,
+          deletedPlannerProfiles: plannerRemoved,
           ticketId,
           message: 'Your account and associated server data have been permanently deleted.'
         }
@@ -2361,7 +2461,7 @@ Respond ONLY with valid JSON conforming to this schema:
       if (!imageBase64) {
         return { status: 400, data: { error: 'Missing imageBase64 data for OCR check' } };
       }
-      const ai = getAi();
+      const ai = getAi(env);
       const ocrResult = await analyzeEducationalImage(ai, imageBase64, mimeType || 'image/jpeg');
       return { status: 200, data: ocrResult };
     }
@@ -2370,16 +2470,20 @@ Respond ONLY with valid JSON conforming to this schema:
     // SYMBOLIC MATH & VERIFIED HOMEWORK SOLVER
     // ==========================================
     if (url === '/api/solver/solve' || url === '/api/homework/scan-solve') {
-      const { questionText, imageBase64, imageMimeType, subject, grade, curriculumBoard, userId } = body;
-      const ai = getAi();
+      const { questionText, question, imageBase64, imageMimeType, mimeType, subject, grade, curriculumBoard, userId } = body;
+      const ai = getAi(env);
       const solverResult = await processEducationalProblem(ai, {
-        questionText,
+        questionText: questionText || question,
         imageBase64,
-        imageMimeType,
+        imageMimeType: imageMimeType || mimeType,
         subject,
         grade,
         curriculumBoard
       });
+
+      if (!solverResult.success && solverResult.ocrData?.quality?.isAcceptable !== false && solverResult.error) {
+        return { status: 502, data: solverResult };
+      }
 
       // If authenticated userId is passed, optionally track topic attempt
       if (userId && solverResult.curriculumAlignment?.topic) {
@@ -2402,42 +2506,62 @@ Respond ONLY with valid JSON conforming to this schema:
     }
 
     // ==========================================
-    // STUDENT LEARNING MEMORY & WEAK TOPICS
+    // STUDENT LEARNING MEMORY & WEAK TOPICS (ownership enforced)
     // ==========================================
     if (url === '/api/student/memory') {
-      const { userId } = body;
-      if (!userId) {
-        return { status: 400, data: { error: 'userId is required to load student learning memory' } };
+      const token = resolveToken(safeBody);
+      const authUser = getUserByToken(token);
+      if (!authUser) {
+        return { status: 401, data: { success: false, error: 'Authentication required to load learning memory.' } };
       }
-      const profile = getStudentLearningProfile(userId);
+      const profile = getStudentLearningProfile(authUser.id);
       return { status: 200, data: { success: true, profile } };
     }
 
     if (url === '/api/student/record-attempt') {
-      const { userId, subject, topic, question, studentAnswer, correctAnswer, isCorrect, mistakeCategory, explanation } = body;
-      if (!userId || !topic) {
-        return { status: 400, data: { error: 'userId and topic are required' } };
+      const token = resolveToken(safeBody);
+      const authUser = getUserByToken(token);
+      if (!authUser) {
+        return { status: 401, data: { success: false, error: 'Authentication required to record learning attempts.' } };
       }
+      const { subject, topic, question, studentAnswer, correctAnswer, isCorrect, mistakeCategory, explanation } = safeBody;
+      const safeTopic = sanitizeText(topic, 150);
+      if (!safeTopic) {
+        return { status: 400, data: { error: 'topic is required' } };
+      }
+      const ALLOWED_MISTAKE_CATEGORIES = new Set([
+        'calculation_error',
+        'conceptual_misunderstanding',
+        'formula_misapplication',
+        'reading_misinterpretation',
+        'sign_error',
+        'unit_omission'
+      ] as const);
+      const rawCat = sanitizeText(mistakeCategory, 64);
+      const safeMistakeCategory = ALLOWED_MISTAKE_CATEGORIES.has(rawCat as any)
+        ? (rawCat as 'calculation_error' | 'conceptual_misunderstanding' | 'formula_misapplication' | 'reading_misinterpretation' | 'sign_error' | 'unit_omission')
+        : undefined;
       const result = recordQuestionAttempt({
-        userId,
-        subject: subject || 'Mathematics',
-        topic,
-        question: question || '',
-        studentAnswer: studentAnswer || '',
-        correctAnswer: correctAnswer || '',
+        userId: authUser.id,
+        subject: sanitizeText(subject, 80) || 'Mathematics',
+        topic: safeTopic,
+        question: sanitizeText(question, 2000),
+        studentAnswer: sanitizeText(studentAnswer, 1000),
+        correctAnswer: sanitizeText(correctAnswer, 1000),
         isCorrect: !!isCorrect,
-        mistakeCategory,
-        explanation
+        mistakeCategory: safeMistakeCategory,
+        explanation: sanitizeText(explanation, 2000) || undefined
       });
       return { status: 200, data: result };
     }
 
     if (url === '/api/student/exam-revision') {
-      const { userId } = body;
-      if (!userId) {
-        return { status: 400, data: { error: 'userId is required for exam revision plan' } };
+      const token = resolveToken(safeBody);
+      const authUser = getUserByToken(token);
+      if (!authUser) {
+        return { status: 401, data: { success: false, error: 'Authentication required for exam revision plan.' } };
       }
-      const revisionPlan = generateExamRevisionPlan(userId);
+      const revisionPlan = generateExamRevisionPlan(authUser.id);
       return { status: 200, data: revisionPlan };
     }
 
@@ -2461,17 +2585,130 @@ Respond ONLY with valid JSON conforming to this schema:
     }
 
     if (url === '/api/curriculum/update') {
-      const { userId, curriculum } = body;
-      if (!userId || !curriculum) {
-        return { status: 400, data: { error: 'userId and curriculum configuration required' } };
+      const token = resolveToken(safeBody);
+      const authUser = getUserByToken(token);
+      if (!authUser) {
+        return { status: 401, data: { success: false, error: 'Authentication required to update curriculum.' } };
       }
-      const updatedProfile = updateStudentCurriculum(userId, curriculum);
+      const { curriculum } = safeBody;
+      if (!curriculum) {
+        return { status: 400, data: { error: 'curriculum configuration required' } };
+      }
+      const updatedProfile = updateStudentCurriculum(authUser.id, curriculum);
       return { status: 200, data: { success: true, profile: updatedProfile } };
+    }
+
+    // ==========================================
+    // NEOPLANNER — AI STUDY PLANNING MODULE
+    // ==========================================
+    if (url === '/api/planner/load') {
+      const token = resolveToken(safeBody);
+      const authUser = getUserByToken(token);
+      if (!authUser) {
+        return { status: 401, data: { success: false, error: 'Authentication required to load your NeoPlanner schedule.' } };
+      }
+      const state = loadUserPlannerState(authUser.id);
+      return { status: 200, data: { success: true, state } };
+    }
+
+    if (url === '/api/planner/save') {
+      const token = resolveToken(safeBody);
+      const authUser = getUserByToken(token);
+      if (!authUser) {
+        return { status: 401, data: { success: false, error: 'Authentication required to sync your NeoPlanner schedule.' } };
+      }
+      const rl = checkRateLimit(`planner_save:${authUser.id}`, 60, 60_000);
+      if (!rl.allowed) {
+        return { status: 429, data: { success: false, error: 'Too many save requests. Please wait a moment.' } };
+      }
+      if (!safeBody.state || typeof safeBody.state !== 'object') {
+        return { status: 400, data: { success: false, error: 'Planner state object is required.' } };
+      }
+      const saved = saveUserPlannerState(authUser.id, safeBody.state);
+      return {
+        status: 200,
+        data: {
+          success: true,
+          lastSyncedAt: saved.lastSyncedAt,
+          state: saved
+        }
+      };
+    }
+
+    if (url === '/api/planner/generate-schedule') {
+      const token = resolveToken(safeBody);
+      const authUser = getUserByToken(token);
+      const rlKey = authUser ? `planner_gen:${authUser.id}` : `planner_gen_ip:${clientIp}`;
+      const rl = checkRateLimit(rlKey, 15, 60_000);
+      if (!rl.allowed) {
+        return { status: 429, data: { success: false, error: 'Schedule generation limit reached temporarily. Try again shortly.' } };
+      }
+      const input = safeBody.input || {};
+      const existingTasks = Array.isArray(safeBody.existingTasks) ? safeBody.existingTasks : [];
+      const proposal = await generateAiStudySchedule(env, input, existingTasks);
+      return { status: 200, data: { success: true, proposal } };
+    }
+
+    if (url === '/api/planner/reschedule') {
+      const token = resolveToken(safeBody);
+      const authUser = getUserByToken(token);
+      const rlKey = authUser ? `planner_resched:${authUser.id}` : `planner_resched_ip:${clientIp}`;
+      const rl = checkRateLimit(rlKey, 30, 60_000);
+      if (!rl.allowed) {
+        return { status: 429, data: { success: false, error: 'Reschedule limit reached temporarily. Try again shortly.' } };
+      }
+      const { state, missedTaskId } = safeBody;
+      if (!state || !missedTaskId) {
+        return { status: 400, data: { success: false, error: 'state and missedTaskId are required.' } };
+      }
+      const proposal = await generateAiRescheduleProposal(env, state, String(missedTaskId));
+      if (!proposal) {
+        return { status: 404, data: { success: false, error: 'Missed task not found.' } };
+      }
+      return { status: 200, data: { success: true, proposal } };
+    }
+
+    if (url === '/api/planner/recommendations') {
+      const token = resolveToken(safeBody);
+      const authUser = getUserByToken(token);
+      const rlKey = authUser ? `planner_recs:${authUser.id}` : `planner_recs_ip:${clientIp}`;
+      const rl = checkRateLimit(rlKey, 20, 60_000);
+      if (!rl.allowed) {
+        return { status: 429, data: { success: false, error: 'Recommendation limit reached temporarily.' } };
+      }
+      const result = await generateAiRecommendations(env, safeBody.state || {});
+      return { status: 200, data: { success: true, ...result } };
+    }
+
+    if (url === '/api/planner/reminders/status') {
+      const token = resolveToken(safeBody);
+      const authUser = getUserByToken(token);
+      if (!authUser) {
+        return { status: 401, data: { success: false, error: 'Authentication required to inspect reminder status.' } };
+      }
+      const state = loadUserPlannerState(authUser.id);
+      const activeReminders = (state?.reminders || []).filter(r => r.status !== 'dismissed');
+      const byType = {
+        study_session: activeReminders.filter(r => r.targetType === 'study_session').length,
+        homework: activeReminders.filter(r => r.targetType === 'homework').length,
+        exam: activeReminders.filter(r => r.targetType === 'exam').length,
+        revision: activeReminders.filter(r => r.targetType === 'revision').length
+      };
+      return {
+        status: 200,
+        data: {
+          success: true,
+          totalQueued: activeReminders.length,
+          byType,
+          fcmConfigured: false,
+          fcmNote: 'Remote Play Store push (FCM) is currently paused at your request. Reminders are saved, synced to your Android Study Reminder widget, and ready to connect once google-services.json and FCM server credentials are re-enabled.'
+        }
+      };
     }
 
     return { status: 404, data: { error: `Not found: ${url}` } };
   } catch (err: any) {
     console.error(`Error handling ${url}:`, err);
-    return { status: 500, data: { error: err.message || 'Internal server error' } };
+    return { status: 500, data: { error: safeErrorMessage(err, env, 'Internal server error') } };
   }
 }

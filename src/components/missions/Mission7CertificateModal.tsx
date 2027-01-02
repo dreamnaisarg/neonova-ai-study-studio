@@ -37,13 +37,6 @@ export default function Mission7CertificateModal({
     window.print();
   };
 
-  const handleCopyLink = () => {
-    const link = `https://neonovastudy.com/verify-certificate?id=${certificate.certificateCode}&hash=${certificate.verificationHash}`;
-    navigator.clipboard.writeText(link);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2500);
-  };
-
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6 overflow-y-auto animate-in fade-in">
       <div className="bg-white rounded-3xl max-w-4xl w-full border border-slate-200 shadow-2xl overflow-hidden my-auto">
@@ -67,14 +60,6 @@ export default function Mission7CertificateModal({
             >
               <Printer size={13} />
               <span className="hidden sm:inline">Print / Save PDF</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleCopyLink}
-              className="px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold border border-indigo-200 transition-colors flex items-center gap-1.5 cursor-pointer"
-            >
-              {copied ? <Check size={13} /> : <Copy size={13} />}
-              <span>{copied ? 'Copied Link' : 'Copy Verification Link'}</span>
             </button>
             <button
               type="button"
@@ -162,10 +147,10 @@ export default function Mission7CertificateModal({
                   <ShieldCheck size={28} />
                 </div>
                 <div>
-                  <div className="text-[10px] font-mono text-slate-400 uppercase">Verification Code</div>
-                  <div className="text-xs font-mono font-bold text-slate-900">{certificate.certificateCode}</div>
-                  <div className="text-[9px] text-emerald-600 font-semibold flex items-center gap-1 mt-0.5">
-                    <CheckCircle2 size={10} /> Cryptographically Verified
+                  <div className="text-[10px] text-slate-400 uppercase font-medium">Achievement Status</div>
+                  <div className="text-xs font-semibold text-slate-900">Mission 7 Graduate</div>
+                  <div className="text-[10px] text-emerald-600 font-semibold flex items-center gap-1 mt-0.5">
+                    <CheckCircle2 size={10} /> Verified Achievement
                   </div>
                 </div>
               </div>
@@ -175,10 +160,10 @@ export default function Mission7CertificateModal({
                   Naisarg Ramdatti
                 </div>
                 <div className="text-[10px] text-slate-500">
-                  Lead Architect & Creator • NeoNova AI
+                  Founder • NeoNova
                 </div>
-                <div className="text-[10px] text-slate-400 font-mono pt-1">
-                  Issued on: {certificate.issuedAt}
+                <div className="text-[10px] text-slate-400 pt-1">
+                  Issued {certificate.issuedAt}
                 </div>
               </div>
             </div>

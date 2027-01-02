@@ -1,4 +1,5 @@
 import { GoogleGenAI } from '@google/genai';
+import { generateEducationalContent, extractJsonFromText } from './aiClient';
 import { InternalQuestionDifficulty, QuestionType, StageNumber } from '../types/stageSystem';
 
 export interface GeneratedQuestion {
@@ -888,17 +889,15 @@ Return ONLY valid JSON matching this schema:
 }`;
 
       const seedNumber = (Date.now() % 100000) + stage * 101;
-      const response = await aiInstance.models.generateContent({
-        model: 'gemini-3.8-flash',
+      const response = await generateEducationalContent(aiInstance, {
         contents: prompt,
         config: {
           responseMimeType: 'application/json',
-          temperature: 0.9,
           seed: seedNumber
         }
       });
 
-      const parsed = JSON.parse(response.text || '{}');
+      const parsed = extractJsonFromText(response?.text || '{}');
       if (Array.isArray(parsed.questions) && parsed.questions.length >= Math.min(3, questionCount)) {
         const validated: GeneratedQuestion[] = [];
         for (let idx = 0; idx < parsed.questions.length; idx++) {

@@ -282,38 +282,82 @@ export default function RealtimeVoiceModal({
   };
 
   const handleStudentVoiceInput = async (studentText: string) => {
+    const cleanText = studentText.trim();
+    if (!cleanText) return;
+
     const studentMsg: VoiceMessage = {
       id: `usr_${Date.now()}`,
       sender: 'student',
-      text: studentText,
+      text: cleanText,
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     };
+    const recentHistory = messages
+      .filter(m => !m.id.startsWith('err_') && m.text.trim().length > 0)
+      .slice(-6)
+      .map(m => ({
+        role: m.sender === 'neonova' ? 'model' : 'user',
+        text: m.text
+      }));
+
     setMessages(prev => [...prev, studentMsg]);
     setIsProcessing(true);
 
-    try {
-      const response = await fetch('/api/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          message: studentText,
-          subject: currentSubject,
-          grade: currentGrade,
-          curriculumBoard,
-          language: isFinnish ? 'Finnish' : 'English',
-          context: initialContext || (messages.length > 0 ? messages[messages.length - 1].text : '')
-        })
-      });
+    const requestPayload = JSON.stringify({
+      message: cleanText,
+      mode: 'voice',
+      subject: currentSubject,
+      grade: currentGrade,
+      curriculumBoard,
+      language: isFinnish ? 'Finnish' : 'English',
+      history: recentHistory,
+      context: initialContext || (recentHistory.length > 0 ? recentHistory[recentHistory.length - 1].text : '')
+    });
 
-      if (!response.ok) {
-        throw new Error('AI Voice service response error');
+    const sendVoiceChat = async (): Promise<{ ok: boolean; status: number; data: any }> => {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 30000);
+      try {
+        const res = await fetch('/api/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: requestPayload,
+          signal: controller.signal
+        });
+        const data = await res.json().catch(() => ({}));
+        return { ok: res.ok, status: res.status, data };
+      } finally {
+        clearTimeout(timeoutId);
+      }
+    };
+
+    try {
+      let result: { ok: boolean; status: number; data: any } | null = null;
+      let lastErr: any = null;
+
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          result = await sendVoiceChat();
+          if (result.ok) break;
+          const retryable = result.status === 429 || result.status >= 500;
+          if (!retryable || attempt === 1) break;
+        } catch (err) {
+          lastErr = err;
+          if (attempt === 1) throw err;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 600));
       }
 
-      const data = await response.json();
+      if (!result || !result.ok) {
+        const serverMsg = typeof result?.data?.error === 'string' && result.data.error.trim()
+          ? result.data.error.trim()
+          : (lastErr?.message || '');
+        throw new Error(serverMsg || 'AI Voice service response error');
+      }
+
       const fallbackReply = isFinnish
         ? 'Olen analysoinut kysymyksesi. Haluatko, että käymme jonkin tietyn vaiheen tarkemmin läpi?'
         : "I've analyzed your question. Would you like me to break down any specific step?";
-      const reply = data.reply || fallbackReply;
+      const reply = (typeof result.data?.reply === 'string' && result.data.reply.trim()) ? result.data.reply.trim() : fallbackReply;
 
       const aiMsg: VoiceMessage = {
         id: `ai_${Date.now()}`,
@@ -324,12 +368,17 @@ export default function RealtimeVoiceModal({
       setMessages(prev => [...prev, aiMsg]);
       speakText(reply);
     } catch (err: any) {
+      const friendlyDetail = typeof err?.message === 'string' &&
+        err.message.length > 0 &&
+        !/failed to fetch|response error|abort/i.test(err.message)
+        ? err.message
+        : '';
       const errorMsg: VoiceMessage = {
         id: `err_${Date.now()}`,
         sender: 'neonova',
         text: isFinnish
           ? 'Äänitila ei juuri nyt saanut yhteyttä opetuspalvelimeen. Voit kysyä uudelleen tai vaihtaa kirjoitustilaan.'
-          : 'Voice mode is temporarily unable to connect to the educational server. You can ask again or switch to written mode.',
+          : (friendlyDetail || 'Voice mode is temporarily unable to connect to the educational server. You can ask again or switch to written mode.'),
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       };
       setMessages(prev => [...prev, errorMsg]);

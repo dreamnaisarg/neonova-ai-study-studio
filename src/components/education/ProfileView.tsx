@@ -16,6 +16,7 @@ import {
 import { EduTab } from './EduSidebar';
 import { PlanTier, PLANS, VerifiedSubscriptionState, isNativeAndroidApp } from '../../lib/billing';
 import { calculateProgressAnalytics, getQuizScores, getTopicMasteryList } from '../../lib/progressStorage';
+import AvatarDisplay from '../common/AvatarDisplay';
 
 interface ProfileViewProps {
   studentName: string;
@@ -73,8 +74,8 @@ export default function ProfileView({
       <div className="bg-white border border-slate-200/90 rounded-2xl p-6 sm:p-8 shadow-xs">
         <div className="flex flex-col sm:flex-row items-center sm:items-start justify-between gap-5 pb-6 border-b border-slate-100">
           <div className="flex flex-col sm:flex-row items-center gap-4 text-center sm:text-left">
-            <div className="w-16 h-16 rounded-2xl bg-indigo-50 border border-indigo-100 flex items-center justify-center text-3xl select-none shadow-2xs">
-              {studentAvatar || '🎓'}
+            <div className="w-16 h-16 rounded-2xl bg-indigo-50 border border-indigo-100 flex items-center justify-center text-3xl select-none shadow-2xs overflow-hidden shrink-0">
+              <AvatarDisplay avatar={studentAvatar} alt={studentName || 'Student'} imgClassName="w-full h-full object-cover" />
             </div>
             <div>
               <h2 className="text-xl font-bold text-slate-900">
@@ -202,7 +203,7 @@ export default function ProfileView({
                       <span>Unverified</span>
                     </span>
                   )}
-                  <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase tracking-wider ${
+                  <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
                     isNativeAndroid
                       ? 'bg-emerald-100 text-emerald-800'
                       : currentTier === 'pro'
@@ -215,15 +216,17 @@ export default function ProfileView({
                   </span>
                 </div>
                 <p className="text-xs text-slate-600">
-                  Username: <strong className="text-slate-800 font-mono font-bold">{username || studentName}</strong> • Email: <strong className="text-slate-800 font-mono">{userEmail || 'registered student'}</strong>
+                  Username: <strong className="text-slate-800 font-semibold">{username || studentName}</strong> • Email: <strong className="text-slate-800 font-medium">{userEmail || 'registered student'}</strong>
                 </p>
                 {!isNativeAndroid && currentTier !== 'starter' && subscriptionState?.expiryTime && (
                   <p className="text-[11px] font-medium text-indigo-700">
-                    {subscriptionState.billingCycle === 'yearly' ? '📅 Yearly Plan (365 days)' : '📅 Monthly Plan (30 days)'} • Valid until {new Date(subscriptionState.expiryTime).toLocaleDateString()}
+                    {subscriptionState.expiryTime === '2099-12-31T23:59:59.000Z'
+                      ? 'Unlimited Access • Never expires'
+                      : `${subscriptionState.billingCycle === 'yearly' ? 'Yearly Plan' : 'Monthly Plan'} • Valid until ${new Date(subscriptionState.expiryTime).toLocaleDateString()}`}
                   </p>
                 )}
                 <p className="text-[11px] text-slate-400">
-                  Protected by cryptographic scrypt password hashing & unique credential verification.
+                  Your account and password are securely protected.
                 </p>
               </div>
 

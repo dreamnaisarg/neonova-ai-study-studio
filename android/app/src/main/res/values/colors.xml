@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="neonova_white">#FFFFFF</color>
+    <color name="neonova_surface">#F8FAFC</color>
+    <color name="neonova_border">#E2E8F0</color>
+    <color name="neonova_ink">#0F172A</color>
+    <color name="neonova_muted">#64748B</color>
+    <color name="neonova_cyan">#06B6D4</color>
+    <color name="neonova_cyan_soft">#ECFEFF</color>
+    <color name="neonova_blue">#2563EB</color>
+    <color name="neonova_blue_soft">#EFF6FF</color>
+    <color name="neonova_violet">#7C3AED</color>
+    <color name="neonova_violet_soft">#F5F3FF</color>
+    <color name="neonova_pink">#EC4899</color>
+    <color name="neonova_pink_soft">#FDF2F8</color>
+    <color name="neonova_emerald">#059669</color>
+    <color name="neonova_emerald_soft">#ECFDF5</color>
+</resources>

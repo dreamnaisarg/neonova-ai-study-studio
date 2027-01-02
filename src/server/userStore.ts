@@ -1,8 +1,37 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import defaultUsersData from '../../users_db.json';
 import { isComplimentaryProEmail, COMPLIMENTARY_PRO_EXPIRY } from '../lib/billing';
+import {
+  clearFailedLogins,
+  generateSecureOtp,
+  hashToken,
+  isLoginLocked,
+  logSecurityEvent,
+  maskEmail,
+  recordFailedLogin,
+  timingSafeEqualStr
+} from './security';
+
+const DUMMY_SALT = '0123456789abcdef0123456789abcdef';
+const DUMMY_HASH = crypto.scryptSync('dummy-timing-equalizer-password', DUMMY_SALT, 64).toString('hex');
+
+function matchesStoredCode(stored: string | undefined, provided: string): boolean {
+  if (!stored || !provided) return false;
+  if (stored.startsWith('sha256:')) {
+    return timingSafeEqualStr(stored, `sha256:${hashToken(provided)}`);
+  }
+  // Backwards compatibility for any pre-existing unhashed codes
+  return timingSafeEqualStr(stored, provided);
+}
+
+function matchesStoredToken(stored: string | undefined, provided: string): boolean {
+  if (!stored || !provided) return false;
+  if (stored.startsWith('sha256:')) {
+    return timingSafeEqualStr(stored, `sha256:${hashToken(provided)}`);
+  }
+  return timingSafeEqualStr(stored, provided);
+}
 
 function enforceComplimentaryEntitlement(user: UserAccount): void {
   if (isComplimentaryProEmail(user.email)) {
@@ -10,6 +39,12 @@ function enforceComplimentaryEntitlement(user: UserAccount): void {
     user.billingCycle = 'yearly';
     user.subscriptionExpires = COMPLIMENTARY_PRO_EXPIRY;
     user.subscriptionStatus = 'active';
+  } else if (user.subscriptionExpires === COMPLIMENTARY_PRO_EXPIRY) {
+    // Strictly revoke any legacy complimentary Pro entitlement from non-allowlisted emails
+    user.planTier = 'starter';
+    user.billingCycle = 'monthly';
+    user.subscriptionExpires = undefined;
+    user.subscriptionStatus = 'none';
   }
 }
 
@@ -29,11 +64,13 @@ export interface UserAccount {
   grade: string;
   studentName: string;
   studentAvatar: string;
+  preferredSubjects?: string[];
   planTier: 'starter' | 'plus' | 'pro';
   billingCycle?: 'monthly' | 'yearly';
   subscriptionExpires?: string;
   subscriptionStatus?: 'active' | 'expired' | 'none';
   studyXP: number;
+  authProvider?: 'local' | 'google' | 'both';
   sessionToken?: string;
   sessionExpires?: string;
 }
@@ -46,6 +83,7 @@ export interface SanitizedUser {
   grade: string;
   studentName: string;
   studentAvatar: string;
+  preferredSubjects?: string[];
   planTier: 'starter' | 'plus' | 'pro';
   billingCycle?: 'monthly' | 'yearly';
   subscriptionExpires?: string;
@@ -53,6 +91,35 @@ export interface SanitizedUser {
   studyXP: number;
   createdAt: string;
   lastLoginAt?: string;
+}
+
+export function sanitizeAvatar(raw: unknown): string {
+  const str = typeof raw === 'string' ? raw.trim() : '';
+  if (!str) return '🎓';
+  if (/^https?:\/\//i.test(str)) {
+    try {
+      const parsed = new URL(str);
+      if (parsed.protocol === 'https:' && parsed.hostname.includes('.') && str.length <= 500) {
+        return str;
+      }
+    } catch {
+      return '🎓';
+    }
+    return '🎓';
+  }
+  return str.slice(0, 16);
+}
+
+export function sanitizeSubjects(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  return Array.from(
+    new Set(
+      raw
+        .filter((s): s is string => typeof s === 'string')
+        .map((s) => s.trim().slice(0, 60))
+        .filter(Boolean)
+    )
+  ).slice(0, 20);
 }
 
 const getUsersFile = () => {
@@ -76,24 +143,23 @@ export function logAuthAudit(event: {
   message: string;
 }): void {
   const timestamp = new Date().toISOString();
-  // Safe logging: Never log passwords, salts, or session tokens
-  console.log(`[AUTH ${event.type.toUpperCase()}] ${timestamp} | Success: ${event.success} | User: ${event.userId || event.identifier || 'anonymous'} | Category: ${event.errorCategory || 'none'} | Info: ${event.message}`);
+  // Safe logging: Mask emails/identifiers and never log passwords, salts, OTPs, or session tokens
+  const safeActor = event.userId || maskEmail(event.identifier);
+  console.log(`[AUTH ${event.type.toUpperCase()}] ${timestamp} | Success: ${event.success} | User: ${safeActor} | Category: ${event.errorCategory || 'none'} | Info: ${event.message}`);
+  if (!event.success) {
+    logSecurityEvent({
+      severity: event.errorCategory === 'account_locked' ? 'high' : 'low',
+      category: 'auth',
+      event: `${event.type}_${event.errorCategory || 'failed'}`,
+      actorId: safeActor,
+      details: event.message
+    });
+  }
 }
 
 function loadUsers(): UserAccount[] {
   if (usersCache) return usersCache;
   const mergedMap = new Map<string, UserAccount>();
-
-  // 0. Seed from bundled users database so existing accounts are ALWAYS available in serverless/worker environments
-  try {
-    if (Array.isArray(defaultUsersData)) {
-      defaultUsersData.forEach((u: any) => {
-        if (u && u.id) mergedMap.set(u.id, u as UserAccount);
-      });
-    }
-  } catch (err) {
-    console.warn('Failed to seed default users:', err);
-  }
 
   // 1. Try reading primary users_db.json from disk if fs is available (Node.js runtime)
   try {
@@ -163,14 +229,12 @@ export function hashPassword(password: string): { hash: string; salt: string } {
  */
 export function verifyPassword(password: string, storedHash: string, salt: string): boolean {
   try {
+    if (!password || !storedHash || !salt) return false;
     const testHash = crypto.scryptSync(password, salt, 64).toString('hex');
-    if (typeof crypto.timingSafeEqual === 'function' && typeof Buffer !== 'undefined') {
-      const a = Buffer.from(testHash, 'hex');
-      const b = Buffer.from(storedHash, 'hex');
-      if (a.length !== b.length) return false;
-      return crypto.timingSafeEqual(a, b);
-    }
-    return testHash.toLowerCase() === storedHash.toLowerCase();
+    const a = Buffer.from(testHash, 'hex');
+    const b = Buffer.from(storedHash, 'hex');
+    if (a.length !== b.length) return false;
+    return crypto.timingSafeEqual(a, b);
   } catch {
     return false;
   }
@@ -180,6 +244,9 @@ export function verifyPassword(password: string, storedHash: string, salt: strin
  * Strips sensitive password hashes and internal keys from user object
  */
 export function sanitizeUser(user: UserAccount): SanitizedUser {
+  const safeAvatar = sanitizeAvatar(user.studentAvatar);
+  const safeSubjects = sanitizeSubjects(user.preferredSubjects);
+
   if (isComplimentaryProEmail(user.email)) {
     return {
       id: user.id,
@@ -188,7 +255,8 @@ export function sanitizeUser(user: UserAccount): SanitizedUser {
       isEmailVerified: user.isEmailVerified,
       grade: user.grade,
       studentName: user.studentName,
-      studentAvatar: user.studentAvatar,
+      studentAvatar: safeAvatar,
+      ...(safeSubjects ? { preferredSubjects: safeSubjects } : {}),
       planTier: 'pro',
       billingCycle: 'yearly',
       subscriptionExpires: COMPLIMENTARY_PRO_EXPIRY,
@@ -201,8 +269,13 @@ export function sanitizeUser(user: UserAccount): SanitizedUser {
 
   let currentTier = user.planTier || 'starter';
   let status = user.subscriptionStatus || (currentTier !== 'starter' ? 'active' : 'none');
-  if (user.subscriptionExpires) {
-    const expTime = new Date(user.subscriptionExpires).getTime();
+  let expires = user.subscriptionExpires;
+  if (expires === COMPLIMENTARY_PRO_EXPIRY) {
+    currentTier = 'starter';
+    status = 'none';
+    expires = undefined;
+  } else if (expires) {
+    const expTime = new Date(expires).getTime();
     if (!isNaN(expTime) && Date.now() > expTime) {
       currentTier = 'starter';
       status = 'expired';
@@ -216,10 +289,11 @@ export function sanitizeUser(user: UserAccount): SanitizedUser {
     isEmailVerified: user.isEmailVerified,
     grade: user.grade,
     studentName: user.studentName,
-    studentAvatar: user.studentAvatar,
+    studentAvatar: safeAvatar,
+    ...(safeSubjects ? { preferredSubjects: safeSubjects } : {}),
     planTier: currentTier,
     billingCycle: user.billingCycle || 'monthly',
-    subscriptionExpires: user.subscriptionExpires,
+    subscriptionExpires: expires,
     subscriptionStatus: status,
     studyXP: user.studyXP || 100,
     createdAt: user.createdAt,
@@ -287,13 +361,13 @@ export function registerUser(input: {
   // 5. Cryptographic hash
   const { hash, salt } = hashPassword(password);
 
-  // 6. Generate 6-digit email verification code
-  const verificationCode = Math.floor(100000 + Math.random() * 900000).toString();
+  // 6. Generate cryptographically secure 6-digit email verification code (stored hashed at rest)
+  const verificationCode = generateSecureOtp();
   const verificationExpires = new Date(Date.now() + 60 * 60 * 1000).toISOString();
 
-  // Generate 1-year persistent session token immediately on registration
+  // Generate session token immediately on registration (stored hashed at rest)
   const token = `neo_sess_${crypto.randomBytes(32).toString('hex')}`;
-  const sessionExpires = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString();
+  const sessionExpires = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString();
 
   // Free Pro only for complimentary allowlisted email; all other new accounts start strictly on starter
   const isComplimentary = isComplimentaryProEmail(rawEmail);
@@ -308,19 +382,20 @@ export function registerUser(input: {
     email: rawEmail,
     passwordHash: hash,
     passwordSalt: salt,
-    isEmailVerified: true, // Immediate verification so student is never locked out
-    verificationCode,
+    isEmailVerified: true, // Preserved onboarding flow while hashing tokens & codes
+    verificationCode: `sha256:${hashToken(verificationCode)}`,
     verificationExpires,
     createdAt: new Date().toISOString(),
-    grade: input.grade || 'Grade 8',
-    studentName: input.studentName || rawUsername,
-    studentAvatar: input.studentAvatar || '🎓',
+    grade: String(input.grade || 'Grade 8').slice(0, 40),
+    studentName: String(input.studentName || rawUsername).slice(0, 100),
+    studentAvatar: sanitizeAvatar(input.studentAvatar),
     planTier: chosenTier,
     billingCycle: cycle,
     subscriptionExpires,
     subscriptionStatus,
-    sessionToken: token,
+    sessionToken: `sha256:${hashToken(token)}`,
     sessionExpires,
+    authProvider: 'local',
     lastLoginAt: new Date().toISOString(),
     studyXP: 100
   };
@@ -364,17 +439,20 @@ export function verifyEmail(input: {
     return { success: false, error: 'No account found with this email address.' };
   }
 
-  const token = `neo_sess_${crypto.randomBytes(32).toString('hex')}`;
-  user.sessionToken = token;
-  user.sessionExpires = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString();
-  user.lastLoginAt = new Date().toISOString();
-
+  // CRITICAL FIX: Never issue or rotate a session token for an already-verified account
+  // without authenticating with password!
   if (user.isEmailVerified) {
-    saveUsers();
-    return { success: true, user: sanitizeUser(user), token };
+    return { success: false, error: 'This email is already verified. Please log in with your password.' };
   }
 
-  if (!user.verificationCode || user.verificationCode !== code) {
+  const lockKey = `verify:${rawEmail}`;
+  const lockStatus = isLoginLocked(lockKey);
+  if (lockStatus.locked) {
+    return { success: false, error: `Too many invalid codes. Please try again in ${Math.ceil(lockStatus.retryAfterSec / 60)} minute(s).` };
+  }
+
+  if (!matchesStoredCode(user.verificationCode, code)) {
+    recordFailedLogin(lockKey);
     return { success: false, error: 'Invalid verification code. Please check your code and try again.' };
   }
 
@@ -382,6 +460,11 @@ export function verifyEmail(input: {
     return { success: false, error: 'Verification code has expired. Please request a new code.' };
   }
 
+  clearFailedLogins(lockKey);
+  const token = `neo_sess_${crypto.randomBytes(32).toString('hex')}`;
+  user.sessionToken = `sha256:${hashToken(token)}`;
+  user.sessionExpires = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString();
+  user.lastLoginAt = new Date().toISOString();
   user.isEmailVerified = true;
   user.verificationCode = undefined;
   user.verificationExpires = undefined;
@@ -395,25 +478,26 @@ export function verifyEmail(input: {
  */
 export function resendVerificationCode(input: {
   email?: string;
-}): { success: boolean; error?: string; verificationCode?: string } {
+}): { success: boolean; error?: string; verificationCode?: string; email?: string; studentName?: string } {
   const users = loadUsers();
   const rawEmail = (input.email || '').trim().toLowerCase();
 
   const user = users.find(u => u.email.toLowerCase() === rawEmail);
   if (!user) {
-    return { success: false, error: 'No account found with this email address.' };
+    // Generic message to reduce account enumeration
+    return { success: false, error: 'Unable to resend verification code for this email address.' };
   }
 
   if (user.isEmailVerified) {
     return { success: false, error: 'This email address is already verified.' };
   }
 
-  const newCode = Math.floor(100000 + Math.random() * 900000).toString();
-  user.verificationCode = newCode;
+  const newCode = generateSecureOtp();
+  user.verificationCode = `sha256:${hashToken(newCode)}`;
   user.verificationExpires = new Date(Date.now() + 15 * 60 * 1000).toISOString();
   saveUsers();
 
-  return { success: true, verificationCode: newCode };
+  return { success: true, verificationCode: newCode, email: user.email, studentName: user.studentName };
 }
 
 /**
@@ -432,29 +516,67 @@ export function loginUser(input: {
     return { success: false, error: 'Please enter your email and password.' };
   }
 
+  const lockKey = `login:${identifier}`;
+  const lockStatus = isLoginLocked(lockKey);
+  if (lockStatus.locked) {
+    logAuthAudit({ type: 'login', identifier, success: false, errorCategory: 'account_locked', message: 'Login temporarily locked due to repeated failures' });
+    return { success: false, error: `Too many failed login attempts. Please try again in ${Math.ceil(lockStatus.retryAfterSec / 60)} minute(s).` };
+  }
+
   const user = users.find(
     u => u.username.toLowerCase() === identifier || u.email.toLowerCase() === identifier
   );
 
+  const genericLoginError =
+    "Incorrect email or password. If you signed up with Google, tap 'Continue with Google' below or use 'Forgot Password?' to set a password.";
+
   if (!user) {
+    // Timing equalization: run scrypt even when user does not exist
+    verifyPassword(password, DUMMY_HASH, DUMMY_SALT);
+    recordFailedLogin(lockKey);
     logAuthAudit({ type: 'login', identifier, success: false, errorCategory: 'account_not_found', message: 'User account not found' });
-    return { success: false, error: 'Incorrect email or password.' };
+    return { success: false, error: genericLoginError };
   }
+
+  const isLegacyGoogleOnly =
+    !user.authProvider &&
+    !user.isEmailVerified &&
+    /^usr_\d+_[0-9a-f]{12}$/.test(user.id);
+  const isGoogleOnly = user.authProvider === 'google' || isLegacyGoogleOnly;
 
   const isValid = verifyPassword(password, user.passwordHash, user.passwordSalt);
   if (!isValid) {
-    logAuthAudit({ type: 'login', identifier, userId: user.id, success: false, errorCategory: 'invalid_password', message: 'Password hash verification failed' });
-    return { success: false, error: 'Incorrect email or password.' };
+    recordFailedLogin(lockKey);
+    if (isGoogleOnly) {
+      logAuthAudit({
+        type: 'login',
+        identifier,
+        userId: user.id,
+        success: false,
+        errorCategory: 'oauth_only_account',
+        message: 'Account was created via Google Sign-In and has no local password set'
+      });
+    } else {
+      logAuthAudit({
+        type: 'login',
+        identifier,
+        userId: user.id,
+        success: false,
+        errorCategory: 'invalid_password',
+        message: 'Incorrect password provided'
+      });
+    }
+    return { success: false, error: genericLoginError };
   }
 
-  // Valid credentials: auto-verify user so student is never locked out of their created profile
+  clearFailedLogins(lockKey);
   user.isEmailVerified = true;
   enforceComplimentaryEntitlement(user);
 
-  // Generate 1-year persistent session token
+  // Generate 90-day session token (stored SHA-256 hashed at rest)
   const token = `neo_sess_${crypto.randomBytes(32).toString('hex')}`;
-  user.sessionToken = token;
-  user.sessionExpires = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(); // 1 year session
+  user.sessionToken = `sha256:${hashToken(token)}`;
+  user.sessionExpires = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString();
   user.lastLoginAt = new Date().toISOString();
   saveUsers();
 
@@ -463,7 +585,7 @@ export function loginUser(input: {
     identifier,
     userId: user.id,
     success: true,
-    message: `User ${user.username} successfully authenticated`
+    message: 'User successfully authenticated'
   });
 
   return {
@@ -474,12 +596,12 @@ export function loginUser(input: {
 }
 
 /**
- * Get user by session token
+ * Get user by session token (supports hashed storage + legacy active tokens)
  */
 export function getUserByToken(token?: string): SanitizedUser | null {
-  if (!token) return null;
+  if (!token || typeof token !== 'string' || token.length < 16) return null;
   const users = loadUsers();
-  const user = users.find(u => u.sessionToken === token);
+  const user = users.find(u => matchesStoredToken(u.sessionToken, token));
   if (!user) return null;
 
   if (user.sessionExpires && new Date(user.sessionExpires) < new Date()) {
@@ -492,9 +614,9 @@ export function getUserByToken(token?: string): SanitizedUser | null {
  * Logout
  */
 export function logoutUser(token?: string): boolean {
-  if (!token) return false;
+  if (!token || typeof token !== 'string') return false;
   const users = loadUsers();
-  const user = users.find(u => u.sessionToken === token);
+  const user = users.find(u => matchesStoredToken(u.sessionToken, token));
   if (user) {
     user.sessionToken = undefined;
     user.sessionExpires = undefined;
@@ -507,7 +629,9 @@ export function logoutUser(token?: string): boolean {
 /**
  * Forgot Password - initiates password reset
  */
-export function forgotPassword(identifier?: string): { success: boolean; message: string; resetCode?: string } {
+export function forgotPassword(
+  identifier?: string
+): { success: boolean; message: string; resetCode?: string; email?: string; studentName?: string } {
   const users = loadUsers();
   const raw = (identifier || '').trim().toLowerCase();
 
@@ -519,19 +643,21 @@ export function forgotPassword(identifier?: string): { success: boolean; message
     // Return success to avoid email harvesting
     return {
       success: true,
-      message: 'If an account exists with this email or username, a password reset code has been generated.'
+      message: 'If an account exists with this email or username, a 6-digit password reset code has been sent to your email.'
     };
   }
 
-  const resetCode = Math.floor(100000 + Math.random() * 900000).toString();
-  user.resetToken = resetCode;
+  const resetCode = generateSecureOtp();
+  user.resetToken = `sha256:${hashToken(resetCode)}`;
   user.resetTokenExpires = new Date(Date.now() + 15 * 60 * 1000).toISOString();
   saveUsers();
 
   return {
     success: true,
-    message: 'If an account exists with this email or username, a password reset code has been generated.',
-    resetCode
+    message: 'If an account exists with this email or username, a 6-digit password reset code has been sent to your email.',
+    resetCode,
+    email: user.email,
+    studentName: user.studentName
   };
 }
 
@@ -554,6 +680,12 @@ export function resetPassword(input: {
     return { success: false, error: 'Username/Email and reset code are required.' };
   }
 
+  const lockKey = `reset:${raw}`;
+  const lockStatus = isLoginLocked(lockKey);
+  if (lockStatus.locked) {
+    return { success: false, error: `Too many invalid reset attempts. Please try again in ${Math.ceil(lockStatus.retryAfterSec / 60)} minute(s).` };
+  }
+
   if (!newPassword || newPassword.length < 8) {
     return { success: false, error: 'Password must be at least 8 characters long.' };
   }
@@ -566,7 +698,8 @@ export function resetPassword(input: {
     u => u.username.toLowerCase() === raw || u.email.toLowerCase() === raw
   );
 
-  if (!user || !user.resetToken || user.resetToken !== code) {
+  if (!user || !matchesStoredCode(user.resetToken, code)) {
+    recordFailedLogin(lockKey);
     return { success: false, error: 'Invalid or expired password reset code.' };
   }
 
@@ -574,12 +707,19 @@ export function resetPassword(input: {
     return { success: false, error: 'Password reset code has expired. Please request a new one.' };
   }
 
+  clearFailedLogins(lockKey);
   const { hash, salt } = hashPassword(newPassword);
   user.passwordHash = hash;
   user.passwordSalt = salt;
+  user.isEmailVerified = true;
+  user.authProvider =
+    user.authProvider === 'google' || (!user.authProvider && /^usr_\d+_[0-9a-f]{12}$/.test(user.id))
+      ? 'both'
+      : 'local';
   user.resetToken = undefined;
   user.resetTokenExpires = undefined;
-  user.sessionToken = undefined; // Force re-login
+  user.sessionToken = undefined; // Force re-login on all sessions
+  user.sessionExpires = undefined;
   saveUsers();
 
   return { success: true };
@@ -592,17 +732,121 @@ export function updateUserProfile(userId: string, updates: {
   studentName?: string;
   studentAvatar?: string;
   grade?: string;
+  preferredSubjects?: string[];
 }): { success: boolean; user?: SanitizedUser; error?: string } {
   const users = loadUsers();
   const user = users.find(u => u.id === userId);
   if (!user) return { success: false, error: 'User not found.' };
 
-  if (updates.studentName) user.studentName = updates.studentName.trim();
-  if (updates.studentAvatar) user.studentAvatar = updates.studentAvatar;
-  if (updates.grade) user.grade = updates.grade;
+  if (updates.studentName && updates.studentName.trim()) {
+    user.studentName = updates.studentName.trim().slice(0, 100);
+  }
+  if (updates.studentAvatar) {
+    user.studentAvatar = sanitizeAvatar(updates.studentAvatar);
+  }
+  if (updates.grade && updates.grade.trim()) {
+    user.grade = updates.grade.trim().slice(0, 40);
+  }
+  const cleanSubjects = sanitizeSubjects(updates.preferredSubjects);
+  if (cleanSubjects) {
+    user.preferredSubjects = cleanSubjects;
+  }
   saveUsers();
 
   return { success: true, user: sanitizeUser(user) };
+}
+
+/**
+ * Create or resume a server session for a cryptographically verified Firebase Google user.
+ * MUST ONLY be called after adminAuth.verifyIdToken() succeeds!
+ */
+export function syncVerifiedGoogleUser(input: {
+  uid: string;
+  email: string;
+  displayName?: string;
+  picture?: string;
+  emailVerified?: boolean;
+  grade?: string;
+  studentName?: string;
+  studentAvatar?: string;
+  preferredSubjects?: string[];
+}): { success: boolean; user?: SanitizedUser; token?: string; error?: string } {
+  const cleanEmail = (input.email || '').trim().toLowerCase();
+  if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    return { success: false, error: 'Verified email address required.' };
+  }
+
+  const users = loadUsers();
+  const sessionToken = `neo_sess_${crypto.randomBytes(32).toString('hex')}`;
+  const sessionExpires = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString();
+  const now = new Date().toISOString();
+
+  const existing = users.find(
+    u => u.email.toLowerCase() === cleanEmail || (input.uid && u.id === input.uid)
+  );
+
+  if (existing) {
+    existing.sessionToken = `sha256:${hashToken(sessionToken)}`;
+    existing.sessionExpires = sessionExpires;
+    existing.lastLoginAt = now;
+    if (input.emailVerified) existing.isEmailVerified = true;
+    existing.authProvider = existing.authProvider === 'local' ? 'both' : (existing.authProvider || 'google');
+
+    // Preserve user's customized saved profile! Only repair missing or previously truncated avatars.
+    if (!existing.studentName || existing.studentName === 'Student' || existing.studentName === 'Cadet') {
+      existing.studentName = String(input.studentName || input.displayName || existing.username || 'Student').trim().slice(0, 100);
+    }
+    const currentSafeAvatar = sanitizeAvatar(existing.studentAvatar);
+    if (currentSafeAvatar === '🎓' && (input.studentAvatar || input.picture)) {
+      existing.studentAvatar = sanitizeAvatar(input.studentAvatar || input.picture);
+    } else {
+      existing.studentAvatar = currentSafeAvatar;
+    }
+    if (!existing.grade && input.grade) {
+      existing.grade = String(input.grade).trim().slice(0, 40);
+    }
+    const cleanSubjects = sanitizeSubjects(input.preferredSubjects);
+    if ((!existing.preferredSubjects || existing.preferredSubjects.length === 0) && cleanSubjects && cleanSubjects.length > 0) {
+      existing.preferredSubjects = cleanSubjects;
+    }
+
+    enforceComplimentaryEntitlement(existing);
+    saveUsers();
+    return { success: true, user: sanitizeUser(existing), token: sessionToken };
+  }
+
+  const randomPassword = crypto.randomBytes(32).toString('hex');
+  const { hash, salt } = hashPassword(randomPassword);
+  const isComplimentary = isComplimentaryProEmail(cleanEmail);
+  const rawName = String(input.studentName || input.displayName || cleanEmail.split('@')[0] || 'Student').trim().slice(0, 100);
+  const safeUsername = rawName.replace(/\s+/g, '_').slice(0, 50) || 'student';
+
+  const newUser: UserAccount = {
+    id: `usr_${Date.now()}_${crypto.randomBytes(6).toString('hex')}`,
+    username: safeUsername,
+    email: cleanEmail.slice(0, 254),
+    passwordHash: hash,
+    passwordSalt: salt,
+    isEmailVerified: Boolean(input.emailVerified ?? true),
+    grade: String(input.grade || 'Grade 8').trim().slice(0, 40),
+    studentName: rawName,
+    studentAvatar: sanitizeAvatar(input.studentAvatar || input.picture),
+    ...(sanitizeSubjects(input.preferredSubjects) ? { preferredSubjects: sanitizeSubjects(input.preferredSubjects) } : {}),
+    planTier: isComplimentary ? 'pro' : 'starter',
+    billingCycle: isComplimentary ? 'yearly' : 'monthly',
+    subscriptionExpires: isComplimentary ? COMPLIMENTARY_PRO_EXPIRY : undefined,
+    subscriptionStatus: isComplimentary ? 'active' : 'none',
+    studyXP: 100,
+    authProvider: 'google',
+    sessionToken: `sha256:${hashToken(sessionToken)}`,
+    sessionExpires,
+    createdAt: now,
+    lastLoginAt: now
+  };
+
+  users.push(newUser);
+  saveUsers();
+  return { success: true, user: sanitizeUser(newUser), token: sessionToken };
 }
 
 /**
@@ -653,61 +897,82 @@ export function updateUserSubscription(input: {
  * Re-sync and restore user account from persistent client credentials
  * Ensures user never loses profile or active tier even if server state resets
  */
-export function syncClientUser(clientUser: Partial<SanitizedUser>, token?: string): { success: boolean; user: SanitizedUser; token: string } {
+export function syncClientUser(
+  clientUser: Partial<SanitizedUser>,
+  token?: string
+): { success: boolean; user?: SanitizedUser; token?: string; error?: string } {
   const users = loadUsers();
   const cleanEmail = (clientUser.email || '').trim().toLowerCase();
   const cleanUsername = (clientUser.username || '').trim();
 
-  let user = users.find(u => 
-    (clientUser.id && u.id === clientUser.id) ||
-    (cleanEmail && u.email.toLowerCase() === cleanEmail) ||
-    (cleanUsername && u.username.toLowerCase() === cleanUsername.toLowerCase())
+  const existing = users.find(
+    u =>
+      (clientUser.id && u.id === clientUser.id) ||
+      (cleanEmail && u.email.toLowerCase() === cleanEmail) ||
+      (cleanUsername && u.username.toLowerCase() === cleanUsername.toLowerCase())
   );
 
-  const sessionToken = token || user?.sessionToken || `neo_sess_${crypto.randomBytes(32).toString('hex')}`;
-  const sessionExpires = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(); // 1 year session
-
-  if (user) {
-    user.sessionToken = sessionToken;
-    user.sessionExpires = sessionExpires;
-    user.lastLoginAt = new Date().toISOString();
-    enforceComplimentaryEntitlement(user);
+  // CRITICAL FIX: Never allow overwriting/rotating an existing account's session token
+  // without presenting that account's valid existing session token!
+  if (existing) {
+    if (!token || !matchesStoredToken(existing.sessionToken, token)) {
+      logSecurityEvent({
+        severity: 'high',
+        category: 'auth',
+        event: 'Blocked unauthorized syncClientUser account takeover attempt',
+        actorId: existing.id
+      });
+      return { success: false, error: 'Authentication required. Please log in with your password.' };
+    }
+    if (existing.sessionExpires && new Date(existing.sessionExpires) < new Date()) {
+      return { success: false, error: 'Session expired. Please log in again.' };
+    }
+    existing.lastLoginAt = new Date().toISOString();
+    enforceComplimentaryEntitlement(existing);
     saveUsers();
-    return { success: true, user: sanitizeUser(user), token: sessionToken };
+    return { success: true, user: sanitizeUser(existing), token };
   }
 
-  // Restore user from client backup if lost during server reset (never grant unverified Pro)
+  // Only allow creating a fresh restored record when a valid token is supplied (no account hijacking),
+  // using an unguessable CSPRNG password hash (never a hardcoded string) and strictly 'starter' tier.
+  if (!token || token.length < 24 || !cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    return { success: false, error: 'Valid session token and email required to restore session.' };
+  }
+
+  const randomPassword = crypto.randomBytes(32).toString('hex');
+  const { hash, salt } = hashPassword(randomPassword);
   const isComplimentary = isComplimentaryProEmail(cleanEmail);
-  const { hash, salt } = hashPassword('persisted-session-safe');
   const restoredUser: UserAccount = {
-    id: clientUser.id || `usr_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`,
-    username: cleanUsername || 'Cadet',
-    email: cleanEmail || 'student@neonova.ai',
+    id: `usr_${Date.now()}_${crypto.randomBytes(6).toString('hex')}`,
+    username: cleanUsername.slice(0, 50) || 'Cadet',
+    email: cleanEmail.slice(0, 254),
     passwordHash: hash,
     passwordSalt: salt,
-    isEmailVerified: clientUser.isEmailVerified ?? true,
-    grade: clientUser.grade || 'Grade 8',
-    studentName: clientUser.studentName || cleanUsername || 'Cadet',
-    studentAvatar: clientUser.studentAvatar || '🎓',
+    isEmailVerified: false,
+    grade: String(clientUser.grade || 'Grade 8').slice(0, 40),
+    studentName: String(clientUser.studentName || cleanUsername || 'Cadet').slice(0, 100),
+    studentAvatar: sanitizeAvatar(clientUser.studentAvatar),
     planTier: isComplimentary ? 'pro' : 'starter',
     billingCycle: isComplimentary ? 'yearly' : 'monthly',
     subscriptionExpires: isComplimentary ? COMPLIMENTARY_PRO_EXPIRY : undefined,
     subscriptionStatus: isComplimentary ? 'active' : 'none',
-    studyXP: clientUser.studyXP || 100,
-    sessionToken,
-    sessionExpires,
-    createdAt: clientUser.createdAt || new Date().toISOString(),
+    studyXP: Math.max(0, Math.min(Number(clientUser.studyXP) || 100, 100_000)),
+    authProvider: 'google',
+    sessionToken: `sha256:${hashToken(token)}`,
+    sessionExpires: new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString(),
+    createdAt: new Date().toISOString(),
     lastLoginAt: new Date().toISOString()
   };
 
   users.push(restoredUser);
   saveUsers();
 
-  return { success: true, user: sanitizeUser(restoredUser), token: sessionToken };
+  return { success: true, user: sanitizeUser(restoredUser), token };
 }
 
 /**
- * Permanently delete a user account matching userId, token, email, or username/identifier
+ * Permanently delete the authenticated user's own account ONLY.
+ * CRITICAL FIX: Never delete accounts by arbitrary email, username, or studentName without valid session ownership!
  */
 export function deleteUserAccount(input: {
   userId?: string;
@@ -715,26 +980,20 @@ export function deleteUserAccount(input: {
   identifier?: string;
   token?: string;
 }): { deletedCount: number; deletedUserIds: string[] } {
+  if (!input.token || typeof input.token !== 'string') {
+    return { deletedCount: 0, deletedUserIds: [] };
+  }
+
   const users = loadUsers();
-  const cleanEmail = (input.email || '').trim().toLowerCase();
-  const cleanIdentifier = (input.identifier || '').trim().toLowerCase();
   const deletedUserIds: string[] = [];
 
   const remaining = users.filter((u) => {
-    const matchesId = !!(input.userId && u.id === input.userId);
-    const matchesToken = !!(input.token && u.sessionToken === input.token);
-    const matchesEmail = !!(cleanEmail && u.email.toLowerCase() === cleanEmail);
-    const matchesIdentifier = !!(
-      cleanIdentifier &&
-      (u.username.toLowerCase() === cleanIdentifier ||
-        u.email.toLowerCase() === cleanIdentifier ||
-        u.studentName.toLowerCase() === cleanIdentifier)
-    );
-    if (matchesId || matchesToken || matchesEmail || matchesIdentifier) {
-      deletedUserIds.push(u.id);
-      return false;
-    }
-    return true;
+    const tokenMatches = matchesStoredToken(u.sessionToken, input.token!);
+    if (!tokenMatches) return true;
+    // Extra safety: if userId was also provided, ensure it matches the token owner
+    if (input.userId && u.id !== input.userId) return true;
+    deletedUserIds.push(u.id);
+    return false;
   });
 
   if (deletedUserIds.length > 0) {
@@ -742,10 +1001,9 @@ export function deleteUserAccount(input: {
     saveUsers();
     logAuthAudit({
       type: 'logout',
-      identifier: cleanEmail || cleanIdentifier || input.userId,
       userId: deletedUserIds[0],
       success: true,
-      message: `Permanently deleted ${deletedUserIds.length} user account record(s)`
+      message: `Permanently deleted ${deletedUserIds.length} authenticated user account record(s)`
     });
   }
 

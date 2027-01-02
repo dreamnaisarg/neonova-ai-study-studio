@@ -11,7 +11,8 @@ import {
   CheckCircle2, 
   BookOpen, 
   ShieldCheck, 
-  Keyboard 
+  Keyboard,
+  MessageCircle
 } from 'lucide-react';
 
 interface AccessibilityHelpModalProps {
@@ -21,6 +22,7 @@ interface AccessibilityHelpModalProps {
   onCycleFontScale: () => void;
   isHighLegibility: boolean;
   onToggleHighLegibility: () => void;
+  onOpenSupport?: () => void;
 }
 
 export default function AccessibilityHelpModal({
@@ -29,7 +31,8 @@ export default function AccessibilityHelpModal({
   fontScale,
   onCycleFontScale,
   isHighLegibility,
-  onToggleHighLegibility
+  onToggleHighLegibility,
+  onOpenSupport
 }: AccessibilityHelpModalProps) {
   if (!isOpen) return null;
 
@@ -199,7 +202,22 @@ export default function AccessibilityHelpModal({
         </div>
 
         {/* Modal Footer */}
-        <div className="p-4 border-t border-slate-100 bg-slate-50/80 flex items-center justify-end">
+        <div className="p-4 border-t border-slate-100 bg-slate-50/80 flex items-center justify-between gap-3 flex-wrap">
+          {onOpenSupport ? (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenSupport();
+              }}
+              className="px-4 py-2 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-bold rounded-xl transition-all cursor-pointer flex items-center gap-1.5"
+            >
+              <MessageCircle size={14} className="text-indigo-600" />
+              <span>Live Support Chat</span>
+            </button>
+          ) : (
+            <span />
+          )}
           <button
             type="button"
             onClick={onClose}

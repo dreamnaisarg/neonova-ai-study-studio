@@ -28,7 +28,11 @@ import {
   Globe,
   Plus,
   Clock,
-  MessageSquare
+  MessageSquare,
+  MessageCircle,
+  Activity,
+  Briefcase,
+  CalendarClock
 } from 'lucide-react';
 import { PlanTier, PLANS, isNativeAndroidApp } from '../../lib/billing';
 import NeoNovaLogo from '../common/NeoNovaLogo';
@@ -36,6 +40,7 @@ import { useTranslation } from '../../lib/i18n';
 
 export type EduTab = 
   | 'home' 
+  | 'human_body'
   | 'ar_lab'
   | 'stages'
   | 'mission7'
@@ -45,7 +50,6 @@ export type EduTab =
   | 'mistakes'
   | 'progress'
   | 'library' 
-  | 'neovision_hub'
   | 'profile'
   | 'ai_tutor' 
   | 'study_tools' 
@@ -53,14 +57,13 @@ export type EduTab =
   | 'help'
   | 'plans'
   | 'quiz'
-  | 'daily'
   | 'memory'
   | 'notes'
   | 'alerts'
   | 'career'
   | 'three_d_lab'
   | 'animation_lab'
-  | 'neovision_deck';
+  | 'neoplanner';
 
 interface EduSidebarProps {
   activeTab: EduTab;
@@ -75,6 +78,7 @@ interface EduSidebarProps {
   onOpenWidgets?: () => void;
   onNewChat?: () => void;
   onOpenChatHistory?: () => void;
+  onOpenSupport?: () => void;
 }
 
 const SIDEBAR_COLLAPSE_KEY = 'neonova_sidebar_collapsed';
@@ -91,7 +95,8 @@ export default function EduSidebar({
   onOpenLogin,
   onOpenWidgets,
   onNewChat,
-  onOpenChatHistory
+  onOpenChatHistory,
+  onOpenSupport
 }: EduSidebarProps) {
   const { t, toggleLanguage, isFinnish } = useTranslation();
   const isNativeAndroid = isNativeAndroidApp();
@@ -128,6 +133,8 @@ export default function EduSidebar({
   const primaryNavItems: { id: EduTab; label: string; icon: React.ComponentType<{ size?: number; className?: string }> }[] = [
     { id: 'home', label: t.home, icon: Home },
     { id: 'ai_tutor', label: isFinnish ? 'Tekoäly-tuutori' : 'AI Tutor Chat', icon: Bot },
+    { id: 'neoplanner', label: 'NeoPlanner', icon: CalendarClock },
+    { id: 'human_body', label: isFinnish ? 'Ihmiskeho 3D' : 'Human Body 3D', icon: Activity },
     { id: 'ar_lab', label: t.threeDLab, icon: FlaskConical },
     { id: 'stages', label: t.stages, icon: Award },
     { id: 'mission7', label: 'Mission 7', icon: Trophy },
@@ -138,7 +145,7 @@ export default function EduSidebar({
     { id: 'mistakes', label: isFinnish ? 'Virhekatsaus' : 'Mistakes', icon: AlertTriangle },
     { id: 'progress', label: t.progress, icon: TrendingUp },
     { id: 'library', label: isFinnish ? 'Kirjasto' : 'Classic Hub', icon: Library },
-    { id: 'neovision_hub', label: 'NeoVision', icon: Box },
+    { id: 'career', label: isFinnish ? 'Urapolku' : 'Career Matcher', icon: Briefcase },
     { id: 'profile', label: isFinnish ? 'Profiili' : 'Profile', icon: User },
   ];
 
@@ -413,6 +420,18 @@ export default function EduSidebar({
           <HelpCircle size={18} className={activeTab === 'help' ? 'text-indigo-600' : 'text-slate-400'} />
           {!isCollapsed && <span>Help & Shortcuts</span>}
         </button>
+
+        {onOpenSupport && (
+          <button
+            type="button"
+            onClick={onOpenSupport}
+            title="Live Support Chat"
+            className={`w-full flex items-center ${isCollapsed ? 'justify-center px-2' : 'gap-3 px-3'} py-2 rounded-xl text-xs font-medium text-slate-700 hover:text-indigo-700 hover:bg-indigo-50/60 transition-colors cursor-pointer text-left`}
+          >
+            <MessageCircle size={18} className="text-indigo-600 shrink-0" />
+            {!isCollapsed && <span>Live Support</span>}
+          </button>
+        )}
       </div>
     </aside>
   );

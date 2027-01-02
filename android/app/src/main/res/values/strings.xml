@@ -4,4 +4,26 @@
     <string name="title_activity_main">NeoNova</string>
     <string name="package_name">com.firstlightstudios.neonova</string>
     <string name="custom_url_scheme">com.firstlightstudios.neonova</string>
+    <string name="admob_app_id">ca-app-pub-2809682199317733~4754878358</string>
+    <string name="admob_ad_unit_id">ca-app-pub-2809682199317733/2891132346</string>
+
+    <!-- Native Widget Names & Descriptions -->
+    <string name="widget_daily_study_name">NeoNova Daily Study</string>
+    <string name="widget_daily_study_desc">Daily motivational message, study goal, and task progress.</string>
+    <string name="widget_daily_challenge_name">NeoNova Daily Challenge</string>
+    <string name="widget_daily_challenge_desc">Track today\'s challenge status and jump right in.</string>
+    <string name="widget_quick_access_name">NeoNova Quick Access</string>
+    <string name="widget_quick_access_desc">Instant shortcuts to AI Homework, Jarvis Chat, Quiz, Classic Hub, and NeoVision.</string>
+    <string name="widget_study_reminder_name">NeoNova Study Reminder</string>
+    <string name="widget_study_reminder_desc">See your next scheduled study reminder and time.</string>
+
+    <!-- Long-press App Icon Shortcut Labels -->
+    <string name="shortcut_neoplanner_short">NeoPlanner</string>
+    <string name="shortcut_neoplanner_long">Open NeoPlanner Study Schedule</string>
+    <string name="shortcut_homework_short">Homework AI</string>
+    <string name="shortcut_homework_long">Open AI Homework Helper</string>
+    <string name="shortcut_challenge_short">Challenge</string>
+    <string name="shortcut_challenge_long">Start Daily Challenge</string>
+    <string name="shortcut_reminders_short">Reminders</string>
+    <string name="shortcut_reminders_long">Open Study Reminders</string>
 </resources>

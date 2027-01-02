@@ -55,15 +55,14 @@ export default function ToolHeaderBar({
     { id: 'stages', tabId: 'stages', label: '4-Stage Testing', icon: Award, badge: 'Popular' },
     { id: 'homework', tabId: 'homework', label: 'AI Homework Helper', icon: FileText },
     { id: 'quiz', tabId: 'quiz', label: 'Practice Quiz', icon: CheckCircle2 },
-    { id: 'daily', tabId: 'daily', label: 'Daily Challenge', icon: Clock },
+    { id: 'human_body', tabId: 'human_body', label: 'Human Body 3D', icon: Layers, badge: 'New' },
     { id: 'memory', tabId: 'memory', label: 'Memory Booster', icon: BrainCircuit },
-    { id: 'three_d_lab', tabId: 'three_d_lab', label: '3D Anatomy Lab', icon: Layers },
     { id: 'animation_lab', tabId: 'animation_lab', label: 'Animation Lab', icon: FlaskConical },
     { id: 'notes', tabId: 'notes', label: 'Notes & Summary', icon: BookOpen },
     { id: 'ai_tutor', tabId: 'ai_tutor', label: 'NeoNova AI Tutor', icon: Sparkles },
     { id: 'library', tabId: 'library', label: 'Classics Library', icon: BookOpen },
-    { id: 'alerts', tabId: 'alerts', label: 'Study Alerts & Tasks', icon: Clock },
     { id: 'career', tabId: 'career', label: 'Career Matcher', icon: Award },
+    { id: 'alerts', tabId: 'alerts', label: 'Study Alerts & Tasks', icon: Clock },
   ];
 
   return (

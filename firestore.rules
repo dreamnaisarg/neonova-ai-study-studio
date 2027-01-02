@@ -14,59 +14,116 @@ service cloud.firestore {
       return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
-    function isValidUser(data) {
+    function isValidTimestamp(ts) {
+      return ts is string && ts.size() > 0 && ts.size() <= 64;
+    }
+
+    function isValidEmail(email) {
+      return email is string && email.size() <= 254;
+    }
+
+    function isValidPlanTier(tier) {
+      return tier is string && (tier == 'starter' || tier == 'plus' || tier == 'pro');
+    }
+
+    function isValidUserAvatar(avatar) {
+      return avatar is string && avatar.size() <= 500;
+    }
+
+    function isValidPreferredSubjects(subjects) {
+      return subjects is list && subjects.size() <= 20;
+    }
+
+    function isValidUserCreate(data, userId) {
       return data.keys().hasAll(['id', 'email', 'displayName', 'planTier', 'createdAt'])
-        && data.id is string && data.id == request.auth.uid
-        && data.email is string && data.email.size() <= 254
-        && data.displayName is string && data.displayName.size() <= 100
-        && data.planTier is string && data.planTier.size() <= 32
-        && data.createdAt is string && data.createdAt.size() <= 64;
+        && data.keys().hasOnly(['id', 'email', 'displayName', 'grade', 'avatar', 'preferredSubjects', 'planTier', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id == userId && data.id == request.auth.uid
+        && isValidEmail(data.email)
+        && data.displayName is string && data.displayName.size() > 0 && data.displayName.size() <= 100
+        && (!('grade' in data) || (data.grade is string && data.grade.size() <= 40))
+        && (!('avatar' in data) || isValidUserAvatar(data.avatar))
+        && (!('preferredSubjects' in data) || isValidPreferredSubjects(data.preferredSubjects))
+        // Clients may only self-initialize on the free 'starter' tier;
+        // paid tiers must be provisioned exclusively by trusted Admin SDK server code.
+        && data.planTier == 'starter'
+        && isValidTimestamp(data.createdAt)
+        && (!('updatedAt' in data) || isValidTimestamp(data.updatedAt));
     }
 
-    function isValidExperiment(data, userId) {
+    function isValidUserUpdate(newData, oldData, userId) {
+      let changed = newData.diff(oldData).affectedKeys();
+      return isOwner(userId)
+        && changed.hasOnly(['displayName', 'grade', 'avatar', 'preferredSubjects', 'updatedAt'])
+        && (!('id' in oldData) || newData.id == oldData.id)
+        && (!('email' in oldData) || newData.email == oldData.email)
+        && (!('planTier' in oldData) || newData.planTier == oldData.planTier)
+        && (!('createdAt' in oldData) || newData.createdAt == oldData.createdAt)
+        && (!changed.hasAny(['displayName']) || (newData.displayName is string && newData.displayName.size() > 0 && newData.displayName.size() <= 100))
+        && (!changed.hasAny(['grade']) || (newData.grade is string && newData.grade.size() <= 40))
+        && (!changed.hasAny(['avatar']) || isValidUserAvatar(newData.avatar))
+        && (!changed.hasAny(['preferredSubjects']) || isValidPreferredSubjects(newData.preferredSubjects))
+        && (!changed.hasAny(['updatedAt']) || isValidTimestamp(newData.updatedAt));
+    }
+
+    function isValidExperiment(data, userId, expId) {
       return data.keys().hasAll(['id', 'userId', 'title', 'category', 'structureId', 'createdAt'])
-        && data.id is string && isValidId(data.id)
+        && data.keys().hasOnly(['id', 'userId', 'title', 'category', 'structureId', 'observations', 'quizScore', 'masteryLevel', 'createdAt'])
+        && data.id is string && data.id == expId && isValidId(data.id)
         && data.userId is string && data.userId == userId && data.userId == request.auth.uid
-        && data.title is string && data.title.size() <= 200
-        && data.category is string && data.category.size() <= 100
-        && data.structureId is string && data.structureId.size() <= 100
-        && data.createdAt is string && data.createdAt.size() <= 64;
+        && data.title is string && data.title.size() > 0 && data.title.size() <= 200
+        && data.category is string && data.category.size() > 0 && data.category.size() <= 100
+        && data.structureId is string && data.structureId.size() > 0 && data.structureId.size() <= 100
+        && (!('observations' in data) || (data.observations is string && data.observations.size() <= 4000))
+        && (!('quizScore' in data) || (data.quizScore is number && data.quizScore >= 0 && data.quizScore <= 100))
+        && (!('masteryLevel' in data) || (data.masteryLevel is string && data.masteryLevel.size() <= 64))
+        && isValidTimestamp(data.createdAt);
     }
 
-    function isValidStudySession(data, userId) {
+    function isValidStudySession(data, userId, sessionId) {
       return data.keys().hasAll(['id', 'userId', 'subject', 'topic', 'createdAt'])
-        && data.id is string && isValidId(data.id)
+        && data.keys().hasOnly(['id', 'userId', 'subject', 'topic', 'notes', 'score', 'createdAt'])
+        && data.id is string && data.id == sessionId && isValidId(data.id)
         && data.userId is string && data.userId == userId && data.userId == request.auth.uid
-        && data.subject is string && data.subject.size() <= 100
-        && data.topic is string && data.topic.size() <= 150
-        && data.createdAt is string && data.createdAt.size() <= 64;
+        && data.subject is string && data.subject.size() > 0 && data.subject.size() <= 100
+        && data.topic is string && data.topic.size() > 0 && data.topic.size() <= 150
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 2000))
+        && (!('score' in data) || (data.score is number && data.score >= 0 && data.score <= 100))
+        && isValidTimestamp(data.createdAt);
     }
 
     match /users/{userId} {
-      allow get: if isSignedIn() && isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(userId);
       allow list: if false;
-      allow create: if isSignedIn() && isOwner(userId) && isValidId(userId) && isValidUser(request.resource.data);
-      allow update: if isSignedIn() && isOwner(userId) && isValidId(userId) && isValidUser(request.resource.data);
-      allow delete: if isSignedIn() && isOwner(userId) && isValidId(userId);
+      allow create: if isOwner(userId) && isValidId(userId) && isValidUserCreate(request.resource.data, userId);
+      allow update: if isOwner(userId) && isValidId(userId) && isValidUserUpdate(request.resource.data, resource.data, userId);
+      allow delete: if isOwner(userId) && isValidId(userId);
 
       match /bioscience_experiments/{experimentId} {
-        allow get: if isSignedIn() && isOwner(userId);
-        allow list: if isSignedIn() && isOwner(userId);
-        allow create: if isSignedIn() && isOwner(userId) && isValidId(experimentId) && isValidExperiment(request.resource.data, userId);
-        allow update: if isSignedIn() && isOwner(userId) && isValidId(experimentId) && isValidExperiment(request.resource.data, userId);
-        allow delete: if isSignedIn() && isOwner(userId) && isValidId(experimentId);
+        allow get: if isOwner(userId) && isValidId(experimentId);
+        allow list: if isOwner(userId) && isValidId(userId);
+        allow create: if isOwner(userId) && isValidId(experimentId) && isValidExperiment(request.resource.data, userId, experimentId);
+        allow update: if isOwner(userId) && isValidId(experimentId)
+          && isValidExperiment(request.resource.data, userId, experimentId)
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.userId == resource.data.userId
+          && request.resource.data.createdAt == resource.data.createdAt;
+        allow delete: if isOwner(userId) && isValidId(experimentId);
       }
 
       match /study_sessions/{sessionId} {
-        allow get: if isSignedIn() && isOwner(userId);
-        allow list: if isSignedIn() && isOwner(userId);
-        allow create: if isSignedIn() && isOwner(userId) && isValidId(sessionId) && isValidStudySession(request.resource.data, userId);
-        allow update: if isSignedIn() && isOwner(userId) && isValidId(sessionId) && isValidStudySession(request.resource.data, userId);
-        allow delete: if isSignedIn() && isOwner(userId) && isValidId(sessionId);
+        allow get: if isOwner(userId) && isValidId(sessionId);
+        allow list: if isOwner(userId) && isValidId(userId);
+        allow create: if isOwner(userId) && isValidId(sessionId) && isValidStudySession(request.resource.data, userId, sessionId);
+        allow update: if isOwner(userId) && isValidId(sessionId)
+          && isValidStudySession(request.resource.data, userId, sessionId)
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.userId == resource.data.userId
+          && request.resource.data.createdAt == resource.data.createdAt;
+        allow delete: if isOwner(userId) && isValidId(sessionId);
       }
     }
 
-    // Default deny for all other paths
+    // Explicit default deny for all other paths
     match /{document=**} {
       allow read, write: if false;
     }

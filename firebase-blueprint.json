@@ -9,6 +9,8 @@
         "email": { "type": "string", "description": "User email address" },
         "displayName": { "type": "string", "description": "Student display name" },
         "grade": { "type": "string", "description": "Enrolled school grade level (1-12)" },
+        "avatar": { "type": "string", "description": "Emoji or HTTPS avatar photo URL" },
+        "preferredSubjects": { "type": "array", "description": "Selected curriculum subjects" },
         "planTier": { "type": "string", "description": "Subscription tier (starter, plus, pro)" },
         "createdAt": { "type": "string", "description": "ISO timestamp of account creation" },
         "updatedAt": { "type": "string", "description": "ISO timestamp of last update" }

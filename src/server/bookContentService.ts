@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { isSafeExternalUrl, safePathJoin } from './security';
 
 export interface ParsedChapter {
   num: string;
@@ -447,12 +448,38 @@ export async function fetchCompleteBookText(options: {
   author?: string;
 }): Promise<BookContentResult> {
   const { bookId, title = 'Classic Book', author = 'Author' } = options;
-  const gbId = options.gutenbergId || KNOWN_GUTENBERG_MAPPING[bookId];
+  const parsedGbId =
+    options.gutenbergId !== undefined && Number.isInteger(Number(options.gutenbergId)) && Number(options.gutenbergId) > 0 && Number(options.gutenbergId) < 10_000_000
+      ? Number(options.gutenbergId)
+      : undefined;
+  const safeBookSlug = typeof bookId === 'string' && /^[a-zA-Z0-9-]+$/.test(bookId) ? bookId : '';
+  const gbId = parsedGbId || (safeBookSlug ? KNOWN_GUTENBERG_MAPPING[safeBookSlug] : undefined);
 
-  // 1. Check disk cache first
+  if (!gbId && !safeBookSlug) {
+    return {
+      success: false,
+      isComplete: false,
+      message: 'Invalid book identifier.',
+      title,
+      author
+    };
+  }
+
+  // 1. Check disk cache first (strictly guarded against path traversal)
   const cacheDir = getCacheDir();
-  const cacheFile = path.join(cacheDir, `${gbId || bookId}.txt`);
-  const metaFile = path.join(cacheDir, `${gbId || bookId}_parsed.json`);
+  const cacheKey = gbId ? String(gbId) : safeBookSlug;
+  const cacheFile = safePathJoin(cacheDir, `${cacheKey}.txt`);
+  const metaFile = safePathJoin(cacheDir, `${cacheKey}_parsed.json`);
+
+  if (!cacheFile || !metaFile) {
+    return {
+      success: false,
+      isComplete: false,
+      message: 'Invalid book identifier.',
+      title,
+      author
+    };
+  }
 
   if (fs.existsSync(metaFile) && fs.existsSync(cacheFile)) {
     try {
@@ -484,11 +511,13 @@ export async function fetchCompleteBookText(options: {
     ];
 
     for (const url of urls) {
+      if (!isSafeExternalUrl(url, ['www.gutenberg.org'])) continue;
       try {
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 7000);
         const res = await fetch(url, {
           signal: controller.signal,
+          redirect: 'manual',
           headers: {
             'User-Agent': 'NeoNova-Educational-Hub/2.0 (Public Domain Student Research)'
           }

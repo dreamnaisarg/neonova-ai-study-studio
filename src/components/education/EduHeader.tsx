@@ -21,12 +21,14 @@ import {
   Volume2,
   Plus,
   Clock,
-  Bot
+  Bot,
+  MessageCircle
 } from 'lucide-react';
 import { GRADES, SUBJECTS } from '../../types';
 import { PlanTier, PLANS, isNativeAndroidApp } from '../../lib/billing';
 import NeoNovaLogo from '../common/NeoNovaLogo';
 import { useTranslation } from '../../lib/i18n';
+import AvatarDisplay from '../common/AvatarDisplay';
 
 interface EduHeaderProps {
   onOpenWidgets?: () => void;
@@ -56,6 +58,8 @@ interface EduHeaderProps {
   onOpenLogin?: () => void;
   onNewChat?: () => void;
   onOpenChatHistory?: () => void;
+  onOpenSupport?: () => void;
+  compactMobile?: boolean;
 }
 
 export default function EduHeader({
@@ -85,7 +89,9 @@ export default function EduHeader({
   onOpenLogin,
   onOpenWidgets,
   onNewChat,
-  onOpenChatHistory
+  onOpenChatHistory,
+  onOpenSupport,
+  compactMobile = false
 }: EduHeaderProps) {
   const { t, lang, toggleLanguage, isFinnish } = useTranslation();
   const isNativeAndroid = isNativeAndroidApp();
@@ -128,32 +134,34 @@ export default function EduHeader({
   }, []);
 
   return (
-    <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/80 px-3 sm:px-6 py-2.5 pt-safe flex items-center justify-between shadow-xs transition-colors">
+    <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/80 pt-safe shadow-xs transition-colors">
+      {/* Primary Compact Top Row */}
+      <div className="px-2 sm:px-6 py-1 md:py-2 flex items-center justify-between gap-1.5 sm:gap-2">
       {/* Left: Mobile Toggle & Brand Logo */}
-      <div className="flex items-center gap-2 sm:gap-3">
+      <div className="flex items-center gap-1 sm:gap-3 min-w-0">
         {onOpenMobileMenu && (
           <button
             type="button"
             onClick={onOpenMobileMenu}
-            className="md:hidden p-2 -ml-1 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer"
+            className="md:hidden p-1 -ml-0.5 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer w-8 h-8 flex items-center justify-center shrink-0"
             aria-label="Open full navigation drawer"
           >
-            <Menu size={20} />
+            <Menu size={18} />
           </button>
         )}
 
-        <div className="flex items-center gap-2.5">
-          <NeoNovaLogo size={34} glow className="shrink-0" />
-          <div>
+        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+          <NeoNovaLogo size={24} glow className="shrink-0 sm:w-[32px] sm:h-[32px]" />
+          <div className="min-w-0">
             <div className="flex items-center gap-1.5">
-              <span className="font-extrabold text-slate-900 tracking-tight text-sm sm:text-base leading-none">
+              <span className="font-extrabold text-slate-900 tracking-tight text-[13px] sm:text-base leading-none whitespace-nowrap">
                 NeoNova
               </span>
-              <span className="text-[9px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-100 px-1 py-0.2 rounded font-sans uppercase">
+              <span className="hidden sm:inline-block text-[9px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-100 px-1 py-0.2 rounded font-sans uppercase">
                 EDU
               </span>
             </div>
-            <p className="text-[10px] text-slate-500 hidden sm:block leading-none mt-0.5">
+            <p className="text-[10px] text-slate-500 hidden md:block leading-none mt-0.5">
               AI Homework & Learning Studio
             </p>
           </div>
@@ -328,12 +336,12 @@ export default function EduHeader({
       </div>
 
       {/* Right: Accessibility Controls, Scanner, Voice, Search, Profile */}
-      <div className="flex items-center gap-1.5 sm:gap-2">
-        {/* Bilingual Language Switcher (EN / FI - Real Finnish translation) */}
+      <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+        {/* Bilingual Language Switcher (Desktop/Tablet - moved to Drawer on mobile) */}
         <button
           type="button"
           onClick={toggleLanguage}
-          className="flex items-center gap-1 px-2.5 py-1.5 bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 text-slate-700 border border-slate-200 hover:border-indigo-200 rounded-xl text-xs font-bold transition-all cursor-pointer shadow-2xs"
+          className="hidden md:flex items-center gap-1 px-2.5 py-1.5 bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 text-slate-700 border border-slate-200 hover:border-indigo-200 rounded-xl text-xs font-bold transition-all cursor-pointer shadow-2xs"
           title={isFinnish ? 'Vaihda kieleksi englanti (Switch to English)' : 'Vaihda suomeksi (Switch to Finnish)'}
           aria-label="Toggle language between English and Finnish"
         >
@@ -341,50 +349,50 @@ export default function EduHeader({
           <span className="font-mono text-[11px] font-bold">{isFinnish ? '🇫🇮 FI' : '🇬🇧 EN'}</span>
         </button>
 
-        {/* Quick + New Chat Action Button */}
+        {/* Quick + New Chat Action Button (Desktop/Tablet) */}
         {onNewChat && (
           <button
             type="button"
             onClick={onNewChat}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-indigo-600 via-indigo-700 to-violet-700 hover:from-indigo-500 hover:to-violet-600 text-white rounded-xl text-xs font-bold transition-all cursor-pointer shadow-xs hover:shadow"
+            className="hidden md:flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-indigo-600 via-indigo-700 to-violet-700 hover:from-indigo-500 hover:to-violet-600 text-white rounded-xl text-xs font-bold transition-all cursor-pointer shadow-xs hover:shadow"
             title={isFinnish ? 'Aloita uusi tekoälykeskustelu' : 'Start new AI Tutor chat session'}
             aria-label="Start New Chat"
           >
             <Plus size={14} className="shrink-0" />
-            <span className="hidden sm:inline">{isFinnish ? 'Uusi keskustelu' : 'New Chat'}</span>
+            <span>{isFinnish ? 'Uusi keskustelu' : 'New Chat'}</span>
           </button>
         )}
 
-        {/* Quick Chat History Action Button */}
+        {/* Quick Chat History Action Button (Desktop/Tablet) */}
         {onOpenChatHistory && (
           <button
             type="button"
             onClick={onOpenChatHistory}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 text-slate-700 border border-slate-200 hover:border-indigo-200 rounded-xl text-xs font-bold transition-all cursor-pointer shadow-2xs"
+            className="hidden md:flex items-center gap-1.5 px-2.5 py-1.5 bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 text-slate-700 border border-slate-200 hover:border-indigo-200 rounded-xl text-xs font-bold transition-all cursor-pointer shadow-2xs"
             title={isFinnish ? 'Avaa keskusteluhistoria' : 'View past AI study chats and saved sessions'}
             aria-label="Open Chat History"
           >
             <Clock size={14} className="text-indigo-600 shrink-0" />
-            <span className="hidden md:inline">{isFinnish ? 'Historia' : 'History'}</span>
+            <span className="hidden lg:inline">{isFinnish ? 'Historia' : 'History'}</span>
           </button>
         )}
 
-        {/* All Features Quick Launcher */}
+        {/* All Features Quick Launcher (Desktop/Tablet) */}
         {onOpenAllFeatures && (
           <button
             type="button"
             onClick={onOpenAllFeatures}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 bg-indigo-50/90 hover:bg-indigo-100 text-indigo-700 hover:text-indigo-900 rounded-xl text-xs font-bold transition-all cursor-pointer border border-indigo-200/80 shadow-2xs"
+            className="hidden md:flex items-center gap-1.5 px-2.5 py-1.5 bg-indigo-50/90 hover:bg-indigo-100 text-indigo-700 hover:text-indigo-900 rounded-xl text-xs font-bold transition-all cursor-pointer border border-indigo-200/80 shadow-2xs"
             title="Access All Features & Study Tools Hub"
           >
             <LayoutGrid size={14} className="text-indigo-600 shrink-0" />
-            <span className="hidden xs:inline sm:inline">{t.allFeatures}</span>
+            <span>{t.allFeatures}</span>
           </button>
         )}
 
-        {/* Realtime Voice AI & Natural Voice Settings Button */}
+        {/* Realtime Voice AI & Natural Voice Settings Button (Desktop/Tablet) */}
         {onOpenVoiceTutor && (
-          <div className="flex items-center shadow-xs">
+          <div className="hidden md:flex items-center shadow-xs">
             <button
               type="button"
               onClick={onOpenVoiceTutor}
@@ -394,7 +402,7 @@ export default function EduHeader({
               title="Real-Time Voice AI Tutor (Interrupt anytime)"
             >
               <Mic size={14} />
-              <span className="hidden sm:inline">{t.voiceAi}</span>
+              <span>{t.voiceAi}</span>
             </button>
             {onOpenVoiceSettings && (
               <button
@@ -409,12 +417,12 @@ export default function EduHeader({
             )}
           </div>
         )}
-        {/* Quick Accessibility Text-Size Scaling */}
+        {/* Quick Accessibility Text-Size Scaling (Desktop/Tablet) */}
         {onCycleFontScale && (
           <button
             type="button"
             onClick={onCycleFontScale}
-            className="flex items-center gap-1 px-2 py-1.5 bg-slate-100 hover:bg-slate-200/80 text-slate-700 rounded-xl text-xs font-bold transition-colors cursor-pointer"
+            className="hidden md:flex items-center gap-1 px-2 py-1.5 bg-slate-100 hover:bg-slate-200/80 text-slate-700 rounded-xl text-xs font-bold transition-colors cursor-pointer"
             title={`Text Size: ${fontScale === 'standard' ? 'Standard (100%)' : fontScale === 'large' ? 'Large (115%)' : 'Extra Large (130%)'}. Click to cycle.`}
             aria-label="Cycle text size for accessibility"
           >
@@ -425,27 +433,55 @@ export default function EduHeader({
           </button>
         )}
 
+        {/* Live Support Chat Button */}
+        {onOpenSupport && (
+          <button
+            type="button"
+            onClick={onOpenSupport}
+            className="flex items-center justify-center gap-1.5 w-[30px] h-[30px] md:w-auto md:h-auto md:px-2.5 md:py-1.5 text-indigo-700 bg-indigo-50 md:bg-slate-100 hover:bg-indigo-100 md:hover:bg-indigo-50 border border-indigo-200/80 md:border-slate-200 md:hover:border-indigo-200 rounded-lg md:rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            title="Live Support Chat"
+            aria-label="Open Live Support Chat"
+          >
+            <MessageCircle size={14} className="text-indigo-600 shrink-0" />
+            <span className="hidden md:inline">Support</span>
+          </button>
+        )}
+
+        {/* Mobile Quick Voice AI Icon (Desktop keeps split pill above) */}
+        {onOpenVoiceTutor && (
+          <button
+            type="button"
+            onClick={onOpenVoiceTutor}
+            className="md:hidden w-[30px] h-[30px] flex items-center justify-center bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg transition-colors cursor-pointer shrink-0"
+            title="Real-Time Voice AI Tutor"
+            aria-label="Open Voice AI Tutor"
+          >
+            <Mic size={14} />
+          </button>
+        )}
+
         {/* Camera Quick Scan Button */}
         <button
           type="button"
           onClick={onOpenScanner}
-          className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200/80 rounded-xl text-xs font-bold transition-colors cursor-pointer shadow-2xs"
+          className="flex items-center justify-center gap-1.5 w-[30px] h-[30px] md:w-auto md:h-auto md:px-3 md:py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200/80 rounded-lg md:rounded-xl text-xs font-bold transition-colors cursor-pointer shadow-2xs shrink-0"
           title="Scan Homework Worksheet with Camera (Works Online & Offline)"
+          aria-label="Scan homework"
         >
-          <Camera size={14} className="text-indigo-600 shrink-0" />
-          <span className="hidden sm:inline">{t.scan}</span>
+          <Camera size={14} className="text-indigo-600 shrink-0 sm:w-[15px] sm:h-[15px]" />
+          <span className="hidden md:inline">{t.scan}</span>
         </button>
 
-        {/* Phone Home Screen Widgets & Study Reminders Button */}
+        {/* Phone Home Screen Widgets & Study Reminders Button (Desktop/Tablet) */}
         {onOpenWidgets && (
           <button
             type="button"
             onClick={onOpenWidgets}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold transition-colors cursor-pointer"
+            className="hidden lg:flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold transition-colors cursor-pointer"
             title="Phone Home Screen Widgets & Daily Study Reminders"
           >
             <Smartphone size={14} className="text-indigo-600 shrink-0" />
-            <span className="hidden sm:inline">Widgets</span>
+            <span>Widgets</span>
           </button>
         )}
 
@@ -453,19 +489,19 @@ export default function EduHeader({
         <button
           type="button"
           onClick={onOpenSearch}
-          className="lg:hidden p-2 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer"
+          className="lg:hidden w-[30px] h-[30px] md:w-9 md:h-9 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg md:rounded-xl transition-colors cursor-pointer flex items-center justify-center shrink-0"
           aria-label="Search curriculum"
           title="Search"
         >
-          <Search size={18} />
+          <Search size={15} className="md:w-[17px] md:h-[17px]" />
         </button>
 
-        {/* Accessibility & Quick User Guide Button */}
+        {/* Accessibility & Quick User Guide Button (Desktop/Tablet) */}
         {onOpenHelpGuide && (
           <button
             type="button"
             onClick={onOpenHelpGuide}
-            className="p-2 text-slate-600 hover:text-indigo-600 hover:bg-indigo-50/60 rounded-xl transition-colors cursor-pointer"
+            className="hidden md:flex p-2 text-slate-600 hover:text-indigo-600 hover:bg-indigo-50/60 rounded-xl transition-colors cursor-pointer"
             title="How to Use NeoNova & Shortcuts"
             aria-label="How to use guide"
           >
@@ -478,16 +514,16 @@ export default function EduHeader({
           <button
             type="button"
             onClick={() => setNotificationsOpen(!notificationsOpen)}
-            className="p-2 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-colors relative cursor-pointer"
+            className="w-[30px] h-[30px] md:w-auto md:h-auto md:p-2 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg md:rounded-xl transition-colors relative cursor-pointer flex items-center justify-center shrink-0"
             aria-label="Notifications"
             title="Daily Notifications"
           >
-            <Bell size={18} />
-            <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-indigo-600" />
+            <Bell size={15} className="md:w-[18px] md:h-[18px]" />
+            <span className="absolute top-1 right-1 md:top-1.5 md:right-1.5 w-1.5 h-1.5 md:w-2 md:h-2 rounded-full bg-indigo-600" />
           </button>
 
           {notificationsOpen && (
-            <div className="absolute right-0 mt-2 w-72 sm:w-80 bg-white border border-slate-200 rounded-2xl shadow-xl p-3 z-50">
+            <div className="absolute right-0 mt-2 w-[min(18rem,calc(100vw-1rem))] sm:w-80 bg-white border border-slate-200 rounded-2xl shadow-xl p-3 z-50">
               <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-100">
                 <span className="text-xs font-bold text-slate-900">Notifications & Daily Tasks</span>
                 <span className="text-[10px] text-indigo-600 font-semibold">{currentGrade}</span>
@@ -529,22 +565,22 @@ export default function EduHeader({
           <button
             type="button"
             onClick={onOpenLogin}
-            className="flex items-center gap-1.5 sm:gap-2 px-3 py-1.5 bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600 hover:from-blue-700 hover:to-indigo-700 text-white rounded-full transition-all cursor-pointer shadow-xs text-xs font-semibold shrink-0 active:scale-98"
+            className="flex items-center gap-1 sm:gap-2 px-2 sm:px-3 py-1 sm:py-1.5 bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600 hover:from-blue-700 hover:to-indigo-700 text-white rounded-full transition-all cursor-pointer shadow-xs text-[11px] sm:text-xs font-semibold shrink-0 active:scale-98"
             title="Log in or create a NeoNova account"
           >
-            <User size={14} className="text-white" />
+            <User size={13} className="text-white shrink-0 sm:w-[14px] sm:h-[14px]" />
             <span className="hidden sm:inline">Login / My Account</span>
-            <span className="sm:hidden font-bold">Log In</span>
+            <span className="sm:hidden font-bold whitespace-nowrap">Log In</span>
           </button>
         ) : (
           <button
             type="button"
             onClick={onOpenProfile}
-            className="flex items-center gap-1.5 sm:gap-2 pl-1.5 pr-2 sm:pr-2.5 py-1 bg-white hover:bg-slate-50 border border-slate-200 rounded-full transition-colors cursor-pointer shadow-2xs shrink-0"
+            className="flex items-center gap-1 sm:gap-2 pl-1 pr-1 sm:pl-1.5 sm:pr-2.5 py-0.5 sm:py-1 bg-white hover:bg-slate-50 border border-slate-200 rounded-full transition-colors cursor-pointer shadow-2xs shrink-0"
             title="Student Profile & Academic Settings"
           >
-            <div className="w-6 h-6 rounded-full bg-indigo-100 text-indigo-700 flex items-center justify-center font-bold text-xs select-none">
-              {studentAvatar || '🎓'}
+            <div className="w-6 h-6 rounded-full bg-indigo-100 text-indigo-700 flex items-center justify-center font-bold text-xs select-none overflow-hidden shrink-0">
+              <AvatarDisplay avatar={studentAvatar} alt={studentName || 'Student'} imgClassName="w-full h-full object-cover" />
             </div>
             <span className="text-xs font-bold text-slate-800 hidden sm:inline max-w-[80px] sm:max-w-[110px] truncate">
               {studentName || 'Student'}
@@ -568,6 +604,140 @@ export default function EduHeader({
           </button>
         )}
       </div>
+      </div>
+
+      {/* Slim Single-Line Mobile Quick-Access Tools Strip (Keeps every top-bar tool accessible on mobile in ~30px height) */}
+      {!compactMobile && (
+        <div className="md:hidden border-t border-slate-100 bg-slate-50/70 px-2 py-1 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          {onNewChat && (
+            <button
+              type="button"
+              onClick={onNewChat}
+              className="flex items-center gap-1 px-2 py-1 bg-indigo-600 text-white rounded-lg text-[11px] font-bold whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Plus size={12} />
+              <span>{isFinnish ? 'Uusi' : 'New Chat'}</span>
+            </button>
+          )}
+
+          {onOpenChatHistory && (
+            <button
+              type="button"
+              onClick={onOpenChatHistory}
+              className="flex items-center gap-1 px-2 py-1 bg-white text-slate-700 border border-slate-200 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Clock size={12} className="text-indigo-600" />
+              <span>{isFinnish ? 'Historia' : 'History'}</span>
+            </button>
+          )}
+
+          {onOpenAllFeatures && (
+            <button
+              type="button"
+              onClick={onOpenAllFeatures}
+              className="flex items-center gap-1 px-2 py-1 bg-indigo-50 text-indigo-700 border border-indigo-200/80 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <LayoutGrid size={12} className="text-indigo-600" />
+              <span>{t.allFeatures}</span>
+            </button>
+          )}
+
+          {onOpenSupport && (
+            <button
+              type="button"
+              onClick={onOpenSupport}
+              className="flex items-center gap-1 px-2 py-1 bg-white text-indigo-700 border border-indigo-200 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <MessageCircle size={12} className="text-indigo-600" />
+              <span>Support</span>
+            </button>
+          )}
+
+          {onOpenVoiceSettings && (
+            <button
+              type="button"
+              onClick={onOpenVoiceSettings}
+              className="flex items-center gap-1 px-2 py-1 bg-white text-slate-700 border border-slate-200 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Sliders size={12} className="text-indigo-600" />
+              <span>Voice</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={toggleLanguage}
+            className="flex items-center gap-1 px-2 py-1 bg-white text-slate-700 border border-slate-200 rounded-lg text-[11px] font-bold whitespace-nowrap shrink-0 cursor-pointer"
+            aria-label="Toggle language"
+          >
+            <Globe size={12} className="text-indigo-600" />
+            <span className="font-mono">{isFinnish ? 'FI' : 'EN'}</span>
+          </button>
+
+          {onCycleFontScale && (
+            <button
+              type="button"
+              onClick={onCycleFontScale}
+              className="flex items-center gap-1 px-2 py-1 bg-white text-slate-700 border border-slate-200 rounded-lg text-[11px] font-bold whitespace-nowrap shrink-0 cursor-pointer"
+              aria-label="Cycle text size"
+            >
+              <Type size={12} className="text-indigo-600" />
+              <span className="font-mono">
+                {fontScale === 'standard' ? 'A' : fontScale === 'large' ? 'A+' : 'A++'}
+              </span>
+            </button>
+          )}
+
+          {onOpenWidgets && (
+            <button
+              type="button"
+              onClick={onOpenWidgets}
+              className="flex items-center gap-1 px-2 py-1 bg-white text-slate-700 border border-slate-200 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Smartphone size={12} className="text-indigo-600" />
+              <span>Widgets</span>
+            </button>
+          )}
+
+          {onOpenHelpGuide && (
+            <button
+              type="button"
+              onClick={onOpenHelpGuide}
+              className="flex items-center gap-1 px-2 py-1 bg-white text-slate-700 border border-slate-200 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <HelpCircle size={12} className="text-indigo-600" />
+              <span>Guide</span>
+            </button>
+          )}
+
+          {!isNativeAndroid && onOpenPlans && (
+            <button
+              type="button"
+              onClick={onOpenPlans}
+              className={`px-2 py-1 rounded-lg text-[10px] font-mono font-bold uppercase whitespace-nowrap shrink-0 cursor-pointer border ${
+                currentTier === 'pro'
+                  ? 'bg-purple-50 text-purple-700 border-purple-200'
+                  : currentTier === 'plus'
+                  ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                  : 'bg-white text-slate-600 border-slate-200'
+              }`}
+            >
+              {PLANS[currentTier]?.badge || 'STARTER'}
+            </button>
+          )}
+
+          {!isGuest && onLogout && (
+            <button
+              type="button"
+              onClick={onLogout}
+              className="flex items-center gap-1 px-2 py-1 bg-white text-rose-600 border border-rose-200 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <LogOut size={12} />
+              <span>Sign Out</span>
+            </button>
+          )}
+        </div>
+      )}
     </header>
   );
 }

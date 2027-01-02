@@ -147,14 +147,14 @@ async function runTestSuite() {
   }
 
   // =========================================================================
-  // SCENARIO 6: Existing subscriber retains their premium access
+  // SCENARIO 6: Unverified client self-upgrade blocked; server-verified subscriber retains access
   // =========================================================================
-  console.log('\n--- Scenario 6: Existing Subscriber Retains Premium Access ---');
+  console.log('\n--- Scenario 6: Existing Subscriber Retains Premium Access (No Self-Upgrade) ---');
   {
-    // Upgrade student to Plus via server
-    const upgradeReq = new Request('https://neonovastudy.com/api/user/save-subscription', {
+    // Unverified direct client upgrade attempt MUST be blocked with 403
+    const unverifiedReq = new Request('https://neonovastudy.com/api/user/save-subscription', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${userSessionToken}` },
       body: JSON.stringify({
         token: userSessionToken,
         userId: registeredUserId,
@@ -164,11 +164,21 @@ async function runTestSuite() {
         durationMonths: 1
       })
     });
-    const upgradeRes = await handleWorkerRequest(upgradeReq);
-    const upgradeData = await upgradeRes.json();
+    const unverifiedRes = await handleWorkerRequest(unverifiedReq);
+    assert(unverifiedRes.status === 403, '6.1 Unverified client subscription self-upgrade blocked with 403 Forbidden');
 
-    assert(upgradeRes.status === 200, '6.1 Server securely updates subscription tier to plus');
-    assert(upgradeData.user.planTier === 'plus', '6.2 User record confirms plus plan tier');
+    // Trusted server-side update (simulating post-webhook / admin-verified activation)
+    const { updateUserSubscription } = await import('../src/server/userStore');
+    const serverUpgrade = updateUserSubscription({
+      userId: registeredUserId,
+      email: studentEmail,
+      token: userSessionToken,
+      planTier: 'plus',
+      billingCycle: 'monthly',
+      durationMonths: 1
+    });
+    assert(serverUpgrade.success === true, '6.2 Trusted server-side subscription update succeeds');
+    assert(serverUpgrade.user?.planTier === 'plus', '6.3 User record confirms plus plan tier');
 
     // Verify session retention via /api/auth/me
     const meReq = new Request('https://neonovastudy.com/api/auth/me', {
@@ -179,9 +189,9 @@ async function runTestSuite() {
     const meRes = await handleWorkerRequest(meReq);
     const meData = await meRes.json();
 
-    assert(meRes.status === 200, '6.3 /api/auth/me confirms active authenticated session');
-    assert(meData.user.planTier === 'plus', '6.4 Subscriber retains plus plan tier across requests');
-    assert(hasEntitlement(meData.user.planTier, 'plus'), '6.5 Plus entitlements verified');
+    assert(meRes.status === 200, '6.4 /api/auth/me confirms active authenticated session');
+    assert(meData.user.planTier === 'plus', '6.5 Subscriber retains plus plan tier across requests');
+    assert(hasEntitlement(meData.user.planTier, 'plus'), '6.6 Plus entitlements verified');
   }
 
   // =========================================================================

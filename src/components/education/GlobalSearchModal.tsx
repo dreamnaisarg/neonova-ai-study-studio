@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Search, X, BookOpen, FileText, CheckCircle2, FlaskConical, Bot, ArrowRight, CornerDownLeft, Award, Camera, Layers, Clock, Eye } from 'lucide-react';
+import { Search, X, BookOpen, FileText, CheckCircle2, FlaskConical, Bot, ArrowRight, CornerDownLeft, Award, Camera, Layers, Activity } from 'lucide-react';
 import { EduTab } from './EduSidebar';
 
 interface SearchResultItem {
@@ -153,6 +153,17 @@ export default function GlobalSearchModal({
       }
     },
     {
+      id: 'tool-human-body',
+      title: 'NeoNova Human Body Explorer (3D Organs, Quizzes & Labeling)',
+      category: 'Science Simulation',
+      type: 'tool',
+      icon: Activity,
+      action: () => {
+        onNavigateTab('human_body');
+        onClose();
+      }
+    },
+    {
       id: 'tool-3d-science-lab',
       title: '3D Science Lab (Walkable 3D Laboratory, PPE & Experiments)',
       category: 'Science Simulation',
@@ -160,17 +171,6 @@ export default function GlobalSearchModal({
       icon: FlaskConical,
       action: () => {
         onNavigateTab('ar_lab');
-        onClose();
-      }
-    },
-    {
-      id: 'tool-lab',
-      title: 'Scientific 3D Lab (Anatomy Atlas & Organ Slicing)',
-      category: 'Science Simulation',
-      type: 'tool',
-      icon: Layers,
-      action: () => {
-        onLaunchTool('three_d_lab');
         onClose();
       }
     },
@@ -186,13 +186,13 @@ export default function GlobalSearchModal({
       }
     },
     {
-      id: 'tool-daily',
-      title: 'Daily 5-Question Challenge',
-      category: 'Daily Streak',
+      id: 'tool-career',
+      title: 'Future Career Matcher (Subject-Based Career & Stream Guide)',
+      category: 'Career Guidance',
       type: 'tool',
-      icon: Clock,
+      icon: Award,
       action: () => {
-        onLaunchTool('daily');
+        onNavigateTab('career');
         onClose();
       }
     },

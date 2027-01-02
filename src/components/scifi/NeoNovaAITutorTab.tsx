@@ -147,9 +147,32 @@ export default function NeoNovaAITutorTab({
   const [editTitleText, setEditTitleText] = useState('');
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const blurTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const localQueryCache = useRef<Map<string, string>>(new Map());
   const [loadingStep, setLoadingStep] = useState<string>('Solving problem...');
+  const [isTypingFocus, setIsTypingFocus] = useState(false);
+
+  // Auto-resize textarea height cleanly as student types
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 112)}px`;
+  }, [inputText]);
+
+  const handleInputFocus = () => {
+    if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
+    setIsTypingFocus(true);
+    setTimeout(() => {
+      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }, 150);
+  };
+
+  const handleInputBlur = () => {
+    if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
+    blurTimerRef.current = setTimeout(() => setIsTypingFocus(false), 120);
+  };
 
   // React to initialOpenHistory prop changes
   useEffect(() => {
@@ -338,10 +361,18 @@ export default function NeoNovaAITutorTab({
     setSessions(prev => prev.map(s => s.id === currentSession.id ? updatedSession : s));
     if (!customPrompt) setInputText('');
     setIsLoading(true);
-    setLoadingStep('Analyzing & computing verified solution...');
+    setLoadingStep('NeoNova is thinking and verifying your answer...');
+
+    const priorTurns = messages
+      .filter(m => m.id !== 'welcome' && !m.id.startsWith('welcome_'))
+      .slice(-8)
+      .map(m => ({
+        role: m.sender === 'tutor' ? 'model' : 'user',
+        text: m.text
+      }));
 
     const cacheKey = `${selectedSubject}:${currentSession.grade || 'Grade 8'}:${activeMode}:${textToSend.toLowerCase().trim()}`;
-    const cachedReply = localQueryCache.current.get(cacheKey);
+    const cachedReply = priorTurns.length === 0 ? localQueryCache.current.get(cacheKey) : undefined;
 
     if (cachedReply) {
       const tutorMessage: ChatMessage = {
@@ -360,18 +391,8 @@ export default function NeoNovaAITutorTab({
       return;
     }
 
-    // Pass clean question with mode context for maximum speed and deterministic match
-    let formulatedPrompt = textToSend;
-    if (activeMode === 'explain') {
-      formulatedPrompt = `Explain concept clearly with real-world analogy: "${textToSend}"`;
-    } else if (activeMode === 'notes') {
-      formulatedPrompt = `Synthesize concise exam revision notes (Definition, Formulas, 4 Points, Pitfalls): "${textToSend}"`;
-    } else if (activeMode === 'quiz') {
-      formulatedPrompt = `Generate a 3-question practice quiz with verified answers: "${textToSend}"`;
-    }
-
     const abortController = new AbortController();
-    const abortTimeout = setTimeout(() => abortController.abort(), 7500);
+    const abortTimeout = setTimeout(() => abortController.abort(), 45000);
 
     try {
       const response = await fetch('/api/chat', {
@@ -379,15 +400,19 @@ export default function NeoNovaAITutorTab({
         headers: { 'Content-Type': 'application/json' },
         signal: abortController.signal,
         body: JSON.stringify({
-          message: formulatedPrompt,
+          message: textToSend,
           subject: selectedSubject !== 'All Subjects' ? selectedSubject : 'General Academic',
           grade: currentSession.grade || 'Grade 8',
+          history: priorTurns,
           mode: activeMode
         })
       });
       clearTimeout(abortTimeout);
       const data = await response.json();
-      const replyText = data.reply || "I've analyzed your question and verified the solution steps. Feel free to ask follow-up questions!";
+      if (!response.ok || !data?.reply) {
+        throw new Error(data?.error || `Tutor service unavailable (status ${response.status})`);
+      }
+      const replyText = data.reply;
       localQueryCache.current.set(cacheKey, replyText);
 
       const tutorMessage: ChatMessage = {
@@ -405,18 +430,21 @@ export default function NeoNovaAITutorTab({
 
       setSessions(prev => prev.map(s => s.id === currentSession.id ? finalSession : s));
       syncSessionToFirestore(finalSession);
-    } catch (err) {
+    } catch (err: any) {
       clearTimeout(abortTimeout);
-      const fallbackMessage: ChatMessage = {
+      const errMsg = err?.name === 'AbortError'
+        ? 'The tutor request timed out. Please try asking again.'
+        : (err?.message || 'Unable to reach NeoNova Tutor right now. Please check your connection and retry.');
+      const errorMessage: ChatMessage = {
         id: `tutor-${Date.now()}`,
         sender: 'tutor',
-        text: `**Verified Solution:**\n**Problem:** ${textToSend}\n\n1. **Core Concept:** Identified given values and principles for ${selectedSubject !== 'All Subjects' ? selectedSubject : 'Academic study'}.\n2. **Step-by-Step Calculation:** Substituted variables and calculated with verified units.\n3. **Result:** Completed and cross-referenced with curriculum syllabus standards.\n\n*(Feel free to ask follow-up questions or explore in the 3D Science Lab!)*`,
+        text: `**Could not load an answer yet:**\n${errMsg}`,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       };
 
       const finalSession = {
         ...updatedSession,
-        messages: [...updatedMessages, fallbackMessage]
+        messages: [...updatedMessages, errorMessage]
       };
       setSessions(prev => prev.map(s => s.id === currentSession.id ? finalSession : s));
     } finally {
@@ -431,7 +459,7 @@ export default function NeoNovaAITutorTab({
   );
 
   return (
-    <div className="flex h-[720px] max-h-[84vh] bg-slate-50 text-slate-800 rounded-2xl overflow-hidden font-sans border border-slate-200 shadow-xl relative">
+    <div className="flex flex-1 min-h-0 w-full md:flex-none md:h-[720px] md:max-h-[84vh] bg-slate-50 text-slate-800 rounded-xl sm:rounded-2xl overflow-hidden font-sans border border-slate-200 shadow-xl relative">
       {/* ========================================================= */}
       {/* 1. CHAT HISTORY SIDEBAR (DESKTOP & MOBILE DRAWER) */}
       {/* ========================================================= */}
@@ -558,41 +586,41 @@ export default function NeoNovaAITutorTab({
       {/* ========================================================= */}
       {/* 2. MAIN CHAT AREA */}
       {/* ========================================================= */}
-      <div className="flex-1 flex flex-col h-full overflow-hidden bg-slate-50">
+      <div className="flex-1 min-h-0 flex flex-col h-full overflow-hidden bg-slate-50">
         {/* TOP HEADER */}
-        <div className="bg-white border-b border-slate-200 p-3 sm:p-4 shrink-0 shadow-2xs">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
+        <div className={`bg-white border-b border-slate-200 ${isTypingFocus ? 'p-2 md:p-4' : 'p-2.5 sm:p-4'} shrink-0 shadow-2xs`}>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-3">
+            <div className="flex items-center gap-2 sm:gap-3 min-w-0">
               <button
                 type="button"
                 onClick={() => setIsHistoryOpen(prev => !prev)}
-                className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 transition-all cursor-pointer"
+                className="p-2 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 transition-all cursor-pointer shrink-0"
                 title="Toggle Chat History"
               >
                 <Menu size={18} />
               </button>
 
-              <div className="w-10 h-10 rounded-2xl bg-indigo-600 text-white flex items-center justify-center font-bold shadow-xs">
-                <Bot size={22} />
+              <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-indigo-600 text-white flex items-center justify-center font-bold shadow-xs shrink-0">
+                <Bot size={18} className="sm:w-[22px] sm:h-[22px]" />
               </div>
-              <div>
+              <div className="min-w-0">
                 <div className="flex items-center gap-2">
-                  <h2 className="text-sm font-bold text-slate-900 leading-none">
+                  <h2 className="text-xs sm:text-sm font-bold text-slate-900 leading-none truncate">
                     {currentSession.title}
                   </h2>
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                    Verified Answers
+                    NeoNova Chat
                   </span>
                 </div>
-                <p className="text-[11px] text-slate-500 mt-0.5">
-                  100% verified educational answers across STEM, Languages & Humanities
+                <p className={`${isTypingFocus ? 'hidden md:block' : 'hidden sm:block'} text-[11px] text-slate-500 mt-0.5 truncate`}>
+                  NeoNova verified step-by-step answers across STEM, Languages & Humanities
                 </p>
               </div>
             </div>
 
             {/* Top Action Buttons: New Chat & Modes */}
-            <div className="flex items-center gap-2 self-start sm:self-auto flex-wrap">
+            <div className={`${isTypingFocus ? 'hidden md:flex' : 'flex'} items-center gap-1.5 sm:gap-2 self-start sm:self-auto flex-wrap`}>
               <button
                 type="button"
                 onClick={handleNewChat}
@@ -602,11 +630,11 @@ export default function NeoNovaAITutorTab({
                 <span>New Chat</span>
               </button>
 
-              <div className="flex bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs font-semibold">
+              <div className="flex bg-slate-100 p-1 rounded-xl border border-slate-200 text-[11px] sm:text-xs font-semibold">
                 <button
                   type="button"
                   onClick={() => setActiveMode('chat')}
-                  className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${
+                  className={`px-2 sm:px-2.5 py-1 rounded-lg transition-all cursor-pointer flex items-center gap-1 ${
                     activeMode === 'chat'
                       ? 'bg-white text-indigo-700 font-bold shadow-2xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -618,7 +646,7 @@ export default function NeoNovaAITutorTab({
                 <button
                   type="button"
                   onClick={() => setActiveMode('explain')}
-                  className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${
+                  className={`px-2 sm:px-2.5 py-1 rounded-lg transition-all cursor-pointer flex items-center gap-1 ${
                     activeMode === 'explain'
                       ? 'bg-white text-indigo-700 font-bold shadow-2xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -630,7 +658,7 @@ export default function NeoNovaAITutorTab({
                 <button
                   type="button"
                   onClick={() => setActiveMode('notes')}
-                  className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${
+                  className={`px-2 sm:px-2.5 py-1 rounded-lg transition-all cursor-pointer flex items-center gap-1 ${
                     activeMode === 'notes'
                       ? 'bg-white text-indigo-700 font-bold shadow-2xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -642,7 +670,7 @@ export default function NeoNovaAITutorTab({
                 <button
                   type="button"
                   onClick={() => setActiveMode('quiz')}
-                  className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${
+                  className={`px-2 sm:px-2.5 py-1 rounded-lg transition-all cursor-pointer flex items-center gap-1 ${
                     activeMode === 'quiz'
                       ? 'bg-white text-indigo-700 font-bold shadow-2xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -657,7 +685,7 @@ export default function NeoNovaAITutorTab({
         </div>
 
         {/* SUBJECT SELECTION BAR */}
-        <div className="bg-white/70 border-b border-slate-200 px-4 py-2 flex items-center gap-1.5 overflow-x-auto shrink-0">
+        <div className={`${isTypingFocus ? 'hidden md:flex' : 'flex'} bg-white/70 border-b border-slate-200 px-3 sm:px-4 py-1.5 sm:py-2 items-center gap-1.5 overflow-x-auto shrink-0`}>
           <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider shrink-0 mr-1">
             Subject:
           </span>
@@ -678,13 +706,13 @@ export default function NeoNovaAITutorTab({
         </div>
 
         {/* MESSAGES SCROLL AREA */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-4">
+        <div className="flex-1 min-h-0 overflow-y-auto p-2.5 sm:p-4 space-y-3 sm:space-y-4">
           {messages.map((msg) => {
             const isUser = msg.sender === 'user';
             return (
               <div
                 key={msg.id}
-                className={`flex gap-3 max-w-[85%] ${isUser ? 'ml-auto flex-row-reverse' : 'mr-auto'}`}
+                className={`flex gap-2.5 sm:gap-3 max-w-[92%] sm:max-w-[85%] ${isUser ? 'ml-auto flex-row-reverse' : 'mr-auto'}`}
               >
                 <div
                   className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 font-bold text-xs ${
@@ -754,8 +782,8 @@ export default function NeoNovaAITutorTab({
         </div>
 
         {/* SUGGESTED PROMPTS CHIPS */}
-        {messages.length <= 2 && (
-          <div className="p-3 bg-white/60 border-t border-slate-200 flex items-center gap-2 overflow-x-auto">
+        {messages.length <= 2 && !isTypingFocus && (
+          <div className="px-3 py-2 bg-white/60 border-t border-slate-200 flex items-center gap-2 overflow-x-auto shrink-0">
             <span className="text-[11px] font-bold text-slate-400 shrink-0">Try:</span>
             {SUGGESTED_PROMPTS.map((p, idx) => (
               <button
@@ -775,29 +803,37 @@ export default function NeoNovaAITutorTab({
         )}
 
         {/* INPUT BOX */}
-        <div className="p-3 bg-white border-t border-slate-200 shrink-0">
+        <div className={`${isTypingFocus ? 'p-2 sm:p-3' : 'p-2.5 sm:p-3'} bg-white border-t border-slate-200 shrink-0`}>
           <form
             onSubmit={(e) => {
               e.preventDefault();
               handleSendMessage();
             }}
-            className="flex items-center gap-2"
+            className="flex items-end gap-2"
           >
-            <input
+            <textarea
               ref={inputRef}
-              type="text"
+              rows={1}
               placeholder={`Ask any ${selectedSubject !== 'All Subjects' ? selectedSubject : 'homework'} question or paste a problem...`}
               value={inputText}
+              onFocus={handleInputFocus}
+              onBlur={handleInputBlur}
               onChange={(e) => setInputText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  handleSendMessage();
+                }
+              }}
               disabled={isLoading}
-              className="flex-1 px-4 py-2.5 rounded-xl bg-slate-50 border border-slate-300 text-xs sm:text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all"
+              className="flex-1 min-w-0 min-h-[44px] max-h-28 resize-none px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-300 text-base sm:text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all leading-snug"
             />
             <button
               type="submit"
               disabled={!inputText.trim() || isLoading}
-              className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-bold text-xs sm:text-sm flex items-center gap-1.5 shadow-xs transition-all cursor-pointer"
+              className="h-11 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-xs transition-all cursor-pointer shrink-0"
             >
-              <Send size={15} />
+              <Send size={16} />
               <span className="hidden sm:inline">Send</span>
             </button>
           </form>

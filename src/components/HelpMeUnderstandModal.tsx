@@ -43,6 +43,7 @@ export default function HelpMeUnderstandModal({
 }: HelpMeUnderstandModalProps) {
   const [selectedGrade, setSelectedGrade] = useState<string>(initialGrade);
   const [loading, setLoading] = useState<boolean>(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [data, setData] = useState<HelpMeUnderstandData | null>(null);
   const [selectedOption, setSelectedOption] = useState<number | null>(null);
   const [hasSubmittedCheck, setHasSubmittedCheck] = useState<boolean>(false);
@@ -57,6 +58,7 @@ export default function HelpMeUnderstandModal({
 
   const fetchUnderstandingBreakdown = async (grade: string) => {
     setLoading(true);
+    setErrorMsg(null);
     setSelectedOption(null);
     setHasSubmittedCheck(false);
     try {
@@ -70,13 +72,15 @@ export default function HelpMeUnderstandModal({
           subject: initialSubject
         })
       });
-      if (!res.ok) {
-        throw new Error('Failed to load understanding breakdown');
+      const result: any = await res.json();
+      if (!res.ok || result?.error) {
+        throw new Error(result?.error || 'Failed to load understanding breakdown');
       }
-      const result: HelpMeUnderstandData = await res.json();
-      setData(result);
-    } catch (e) {
+      setData(result as HelpMeUnderstandData);
+    } catch (e: any) {
       console.error('Error in Help Me Understand query', e);
+      setData(null);
+      setErrorMsg(e?.message || 'Unable to generate concept explanation right now. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -229,6 +233,17 @@ Why This Works: ${data.whyItWorks}`;
                     Structuring simple explanations and step-by-step guidance.
                   </p>
                 </div>
+              </div>
+            ) : errorMsg ? (
+              <div className="py-12 text-center space-y-3">
+                <p className="text-sm font-semibold text-rose-700">{errorMsg}</p>
+                <button
+                  type="button"
+                  onClick={() => fetchUnderstandingBreakdown(selectedGrade)}
+                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-lg cursor-pointer"
+                >
+                  Retry
+                </button>
               </div>
             ) : data ? (
               <AnimatePresence mode="wait">

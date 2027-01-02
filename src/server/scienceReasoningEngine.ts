@@ -450,7 +450,7 @@ export function solveBiologyProblem(text: string): ScienceReasoningResult | null
   const lower = text.toLowerCase();
 
   // 1. Monohybrid cross
-  if (lower.includes('monohybrid') || lower.includes('punnett') || (lower.includes('tt') && lower.includes('cross'))) {
+  if (lower.includes('monohybrid') || lower.includes('punnett') || (/\btt\b/i.test(text) && /\bcross\b/i.test(text))) {
     return {
       isScience: true,
       domain: 'biology',
